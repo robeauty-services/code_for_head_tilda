@@ -352,11 +352,11 @@
   })();
 </script>
 
-<!-- RB: страховка кошика (30.11.2026; 03.12.2026 — fetch замість sendBeacon).
+<!-- RB: страховка кошика (30.11.2026; 03.12.2026 — fetch замість sendBeacon; 04.12.2026 — чесний текст вікна, усі помилки полів, повторний клік).
   1) Кожен крок оформлення (натискання «Оформити», початок відправки, успіх, помилка полів) шле в Supabase
      (функція checkout-guard, таблиця checkout_attempts). Якщо замовлення не дійшло до Тільди — менеджери отримують
      угоду «Незавершене замовлення» в Kommo (коли в Supabase задано KOMMO_TOKEN).
-  2) Якщо після натискання сайт мовчить 20 с (або форма навіть не почала відправку за 5 с) — показуємо клієнтці
+  2) Якщо після натискання сайт мовчить 20 с (або форма навіть не почала відправку за 8 с) — показуємо клієнтці
      повідомлення з контактами замість «чорного поля».
   3) Clarity: identify за телефоном (Clarity сам хешує його на пристрої), тег checkout_id, події checkout_*.
      Знайти клієнтку: Clarity → Фільтри → Настраиваемый идентификатор пользователя → 380XXXXXXXXX.
@@ -367,7 +367,7 @@
   window.__rbCheckoutGuard = true;
 
   var FN = 'https://wyumatzrvdknhrulghuo.supabase.co/functions/v1/checkout-guard';
-  var NOSEND_MS = 5000, STALL_MS = 20000;
+  var NOSEND_MS = 8000, STALL_MS = 20000;
   var TG = 'https://t.me/RoBeauty_Helper_Bot', PHONE = '+380930587191', PHONE_TXT = '+38 (093) 058 71 91';
 
   var ua = navigator.userAgent || '';
@@ -478,31 +478,41 @@
       form.querySelectorAll('.t-input-group.rbf-bad, .t-input-group.js-error-control-box').forEach(function (g) {
         var inp = g.querySelector('input,select,textarea'); add(inp && inp.name || 'field');
       });
+      /* власні перевірки сайту: пошта, Нова пошта, пошта в полі адреси */
+      [['email-check', '.rbev-bad, .rbev-msg.err'], ['np', '.np-input-error, .np-error-msg'], ['address-email', '.rb-addr-err']].forEach(function (c) {
+        form.querySelectorAll(c[1]).forEach(function (el) {
+          if (el.offsetParent === null || (el.tagName !== 'INPUT' && !String(el.textContent || '').trim())) return;
+          add(c[0]);
+        });
+      });
     } catch (e) {}
     return bad;
   }
 
   /* ---------- стан однієї спроби ---------- */
-  var A = { id: null, done: false, sent: false, nosendT: 0, stallT: 0 };
+  function fresh(id) { return { id: id, done: false, sent: false, nosendT: 0, stallT: 0, trail: [] }; }
+  var A = fresh(null);
   function clearTimers() { clearTimeout(A.nosendT); clearTimeout(A.stallT); }
   function cartForm(t) { return t && t.closest ? (t.closest('.t706') && (t.tagName === 'FORM' ? t : t.closest('form'))) : null; }
 
   function onClick(form) {
-    if (!A.id || A.done) { A = { id: uuid(), done: false, sent: false, nosendT: 0, stallT: 0 }; }
+    if (!A.id || A.done) { A = fresh(uuid()); }
+    /* відправка вже йде: повторний клік не скидає її таймер (інакше хибний nosend) */
+    if (A.sent) { send(base('click', { f: snapshot(form) })); return; }
     clearTimers();
-    A.sent = false;
     var f = snapshot(form);
     identify(f.phone);
     clarity('set', 'checkout_id', A.id);
     clarity('event', 'checkout_click');
     send(base('click', { f: f }));
+    var me = A;
     A.nosendT = setTimeout(function () {
-      if (A.sent || A.done) return;
+      if (me !== A || A.sent || A.done) return;
       /* власна перевірка полів сайту (місто/відділення тощо) могла зупинити відправку без події Тільди — це не збій */
       var bad = formErrors(form);
       if (bad.length) { clarity('event', 'checkout_form_error'); send(base('error', { formErrors: bad, detail: 'site validation' })); return; }
       clarity('event', 'checkout_nosend');
-      send(base('nosend', { f: snapshot(form), detail: 'no beforesend/aftererror in ' + NOSEND_MS + 'ms' }), true).then(showHelp);
+      send(base('nosend', { f: snapshot(form), detail: 'no send in ' + NOSEND_MS + 'ms; clicks: ' + A.trail.join(' ') }), true).then(function (ok) { if (me === A && !A.sent) showHelp('nosend', ok); });
     }, NOSEND_MS);
   }
 
@@ -511,9 +521,21 @@
       var btn = e.target && e.target.closest && e.target.closest('.t706 .t-submit');
       if (!btn) return;
       var form = btn.closest('form');
-      if (form) onClick(form);
+      if (form) { onClick(form); trail(e); }
     } catch (x) {}
   }, true);
+
+  /* що сталося з кліком: h — людина, s — скрипт; stop — клік зупинили, pass — дійшов, prev — дію скасовано */
+  function trail(e) {
+    var a = A, reached = false;
+    function onBubble(ev) { if (ev === e) reached = true; }
+    window.addEventListener('click', onBubble);
+    setTimeout(function () {
+      window.removeEventListener('click', onBubble);
+      a.trail.push((e.isTrusted ? 'h' : 's') + ':' + (reached ? 'pass' : 'stop') + (e.defaultPrevented ? '+prev' : ''));
+      if (a.trail.length > 8) a.trail.shift();
+    }, 0);
+  }
 
   document.addEventListener('tildaform:beforesend', function (e) {
     try {
@@ -523,10 +545,12 @@
       clearTimeout(A.nosendT);
       send(base('beforesend', { f: snapshot(form) }));
       clearTimeout(A.stallT);
+      var me = A;
       A.stallT = setTimeout(function () {
-        if (A.done) return;
+        if (me !== A || A.done) return;
+        A.sent = false; /* далі дозволяємо нову спробу */
         clarity('event', 'checkout_stall');
-        send(base('stall', { f: snapshot(form), detail: 'no answer in ' + STALL_MS + 'ms' }), true).then(showHelp);
+        send(base('stall', { f: snapshot(form), detail: 'no answer in ' + STALL_MS + 'ms' }), true).then(function (ok) { if (me === A) showHelp('stall', ok); });
       }, STALL_MS);
     } catch (x) {}
   });
@@ -543,7 +567,7 @@
   document.addEventListener('tildaform:aftererror', function (e) {
     try {
       var form = cartForm(e.target); if (!form || !A.id) return;
-      A.sent = true; clearTimers();
+      A.sent = false; clearTimers();
       clarity('event', 'checkout_form_error');
       send(base('error', { formErrors: formErrors(form) }));
     } catch (x) {}
@@ -552,17 +576,18 @@
   /* ---------- повідомлення замість «чорного поля» ---------- */
   var box = null;
   function hideHelp() { if (box) { box.remove(); box = null; } }
-  function showHelp(saved) {
+  function showHelp(kind, saved) {
     if (A.done || box) return;
     try {
       box = document.createElement('div');
       box.id = 'rb-checkout-help';
       box.setAttribute('role', 'dialog');
       box.style.cssText = 'position:fixed;inset:0;z-index:2147483600;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;font-family:Manrope,system-ui,-apple-system,sans-serif';
-      var title = saved ? 'Ми вже отримали ваше замовлення' : 'Сайт відповідає довше, ніж зазвичай';
-      var text = saved
-        ? 'Сайт відповідає довше, ніж зазвичай, але дані вашого замовлення вже в нас. Менеджер зв’яжеться з вами найближчим часом, щоб усе підтвердити. Нічого повторно оформлювати не потрібно.'
-        : 'Схоже, зв’язок перервався. Напишіть або зателефонуйте нам — оформимо замовлення за кілька хвилин.';
+      /* не обіцяємо, що замовлення оформлене: у цей момент підтвердження від сайту немає */
+      var title = kind === 'stall' ? 'Підтвердження ще не прийшло' : 'Замовлення ще не оформлено';
+      var text = kind === 'stall'
+        ? 'Сайт відповідає довше, ніж зазвичай. Щоб не замовити двічі, напишіть або зателефонуйте нам — перевіримо, чи прийшло замовлення.'
+        : 'Перевірте, чи правильно заповнені всі поля, і натисніть «Оформити» ще раз. Якщо не виходить, напишіть або зателефонуйте нам — оформимо разом.';
       box.innerHTML =
         '<div style="background:#fff;color:#1a1a1a;max-width:380px;width:100%;border-radius:16px;padding:24px 20px;box-shadow:0 10px 40px rgba(0,0,0,.25);text-align:center">' +
           '<div style="font-size:18px;font-weight:700;line-height:1.3;margin-bottom:10px">' + title + '</div>' +
