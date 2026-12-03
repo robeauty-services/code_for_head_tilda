@@ -351,3 +351,234 @@
     }
   })();
 </script>
+
+<!-- RB: страховка кошика (30.11.2026; 03.12.2026 — fetch замість sendBeacon).
+  1) Кожен крок оформлення (натискання «Оформити», початок відправки, успіх, помилка полів) шле в Supabase
+     (функція checkout-guard, таблиця checkout_attempts). Якщо замовлення не дійшло до Тільди — менеджери отримують
+     угоду «Незавершене замовлення» в Kommo (коли в Supabase задано KOMMO_TOKEN).
+  2) Якщо після натискання сайт мовчить 20 с (або форма навіть не почала відправку за 5 с) — показуємо клієнтці
+     повідомлення з контактами замість «чорного поля».
+  3) Clarity: identify за телефоном (Clarity сам хешує його на пристрої), тег checkout_id, події checkout_*.
+     Знайти клієнтку: Clarity → Фільтри → Настраиваемый идентификатор пользователя → 380XXXXXXXXX.
+  Відкат: видалити цей блок. -->
+<script>
+(function () {
+  if (window.__rbCheckoutGuard) return;
+  window.__rbCheckoutGuard = true;
+
+  var FN = 'https://wyumatzrvdknhrulghuo.supabase.co/functions/v1/checkout-guard';
+  var NOSEND_MS = 5000, STALL_MS = 20000;
+  var TG = 'https://t.me/RoBeauty_Helper_Bot', PHONE = '+380930587191', PHONE_TXT = '+38 (093) 058 71 91';
+
+  var ua = navigator.userAgent || '';
+  var inApp = /Instagram/i.test(ua) ? 'instagram'
+    : /FBAN|FBAV|FB_IAB|FBIOS|FB4A/i.test(ua) ? 'facebook'
+    : /musical_ly|TikTok|BytedanceWebview|trill/i.test(ua) ? 'tiktok'
+    : /Telegram/i.test(ua) ? 'telegram'
+    : /Viber/i.test(ua) ? 'viber' : '';
+
+  var jsErrors = [];
+  window.addEventListener('error', function (e) {
+    try { if (jsErrors.length < 8) jsErrors.push(String((e && e.message) || 'error').slice(0, 200) + (e && e.filename ? ' @' + String(e.filename).split('/').pop() + ':' + e.lineno : '')); } catch (x) {}
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    try { if (jsErrors.length < 8) jsErrors.push('promise: ' + String(e && e.reason && (e.reason.message || e.reason)).slice(0, 200)); } catch (x) {}
+  });
+
+  function uuid() {
+    try { if (crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16);
+    });
+  }
+  function phoneDigits(v) {
+    var d = String(v || '').replace(/\D/g, '');
+    if (d.length === 10 && d.charAt(0) === '0') d = '38' + d;
+    return d.length >= 11 ? d : '';
+  }
+  function clarity() {
+    try { if (typeof window.clarity === 'function') window.clarity.apply(null, arguments); } catch (e) {}
+  }
+  function identify(phone) {
+    var d = phoneDigits(phone);
+    if (d) clarity('identify', d);
+  }
+
+  /* Clarity: телефон із попереднього оформлення (його зберігає кошик сайту) */
+  try {
+    var saved = JSON.parse(localStorage.getItem('user_data_cart') || 'null');
+    if (saved && saved.phone) identify(saved.phone);
+  } catch (e) {}
+  if (inApp) clarity('set', 'in_app', inApp);
+
+  /* ---------- відправка подій ---------- */
+  function send(payload, wantAnswer) {
+    var body = JSON.stringify(payload);
+    if (wantAnswer) {
+      return Promise.race([
+        fetch(FN, { method: 'POST', body: body, keepalive: true, headers: { 'Content-Type': 'text/plain' } })
+          .then(function (r) { return r.ok; }, function () { return false; }),
+        new Promise(function (res) { setTimeout(function () { res(false); }, 4000); })
+      ]);
+    }
+    /* спершу fetch: блокувальники реклами часто ріжуть sendBeacon, а він усе одно повертає true */
+    function beacon() {
+      try { if (navigator.sendBeacon) navigator.sendBeacon(FN, new Blob([body], { type: 'text/plain' })); } catch (e) {}
+    }
+    try {
+      fetch(FN, { method: 'POST', body: body, keepalive: true, headers: { 'Content-Type': 'text/plain' } }).catch(beacon);
+    } catch (e) { beacon(); }
+    return Promise.resolve(true);
+  }
+
+  function val(form, sel) {
+    var el = form.querySelector(sel);
+    return el ? String(el.value || '').trim() : '';
+  }
+  function snapshot(form) {
+    var pay = form.querySelector('input[name="paymentsystem"]:checked');
+    var call = form.querySelector('input[name="CallOption"]:checked');
+    var products = [];
+    try {
+      (window.tcart && tcart.products || []).forEach(function (p) {
+        if (!p || p.deleted === 'yes') return;
+        products.push({ n: p.name, q: p.quantity, a: p.amount, sku: p.sku || '' });
+      });
+    } catch (e) {}
+    var amount = null;
+    try { amount = window.tcart ? (tcart.amount != null ? tcart.amount : tcart.prodamount) : null; } catch (e) {}
+    return {
+      phone: val(form, 'input[name="phone"]') || val(form, 'input[name="tildaspec-phone-part[]"]'),
+      name: val(form, 'input[name="name"]'),
+      surname: val(form, 'input[name="surname"]'),
+      email: val(form, 'input[name="Email"]'),
+      city: val(form, 'input[name="city"]'),
+      address: val(form, 'input[name="address"]'),
+      payment: pay ? pay.value : '',
+      call: call ? call.value : '',
+      amount: amount,
+      products: products
+    };
+  }
+  function base(ev, extra) {
+    var p = { id: A.id, ev: ev, page: location.host + location.pathname, ua: ua.slice(0, 280), inApp: inApp, jsErrors: jsErrors.slice() };
+    for (var k in extra) p[k] = extra[k];
+    return p;
+  }
+
+  function formErrors(form) {
+    var bad = [];
+    function add(nm) { if (nm && bad.indexOf(nm) < 0) bad.push(nm); }
+    try {
+      form.querySelectorAll('.js-error-control-box, .t-input-error').forEach(function (el) {
+        if (el.offsetParent === null || !String(el.textContent || '').trim()) return;
+        var g = el.closest('.t-input-group'); var inp = g && g.querySelector('input,select,textarea');
+        add(inp && (inp.name || inp.getAttribute('data-tilda-rule')) || 'form');
+      });
+      form.querySelectorAll('.t-input-group.rbf-bad, .t-input-group.js-error-control-box').forEach(function (g) {
+        var inp = g.querySelector('input,select,textarea'); add(inp && inp.name || 'field');
+      });
+    } catch (e) {}
+    return bad;
+  }
+
+  /* ---------- стан однієї спроби ---------- */
+  var A = { id: null, done: false, sent: false, nosendT: 0, stallT: 0 };
+  function clearTimers() { clearTimeout(A.nosendT); clearTimeout(A.stallT); }
+  function cartForm(t) { return t && t.closest ? (t.closest('.t706') && (t.tagName === 'FORM' ? t : t.closest('form'))) : null; }
+
+  function onClick(form) {
+    if (!A.id || A.done) { A = { id: uuid(), done: false, sent: false, nosendT: 0, stallT: 0 }; }
+    clearTimers();
+    A.sent = false;
+    var f = snapshot(form);
+    identify(f.phone);
+    clarity('set', 'checkout_id', A.id);
+    clarity('event', 'checkout_click');
+    send(base('click', { f: f }));
+    A.nosendT = setTimeout(function () {
+      if (A.sent || A.done) return;
+      /* власна перевірка полів сайту (місто/відділення тощо) могла зупинити відправку без події Тільди — це не збій */
+      var bad = formErrors(form);
+      if (bad.length) { clarity('event', 'checkout_form_error'); send(base('error', { formErrors: bad, detail: 'site validation' })); return; }
+      clarity('event', 'checkout_nosend');
+      send(base('nosend', { f: snapshot(form), detail: 'no beforesend/aftererror in ' + NOSEND_MS + 'ms' }), true).then(showHelp);
+    }, NOSEND_MS);
+  }
+
+  document.addEventListener('click', function (e) {
+    try {
+      var btn = e.target && e.target.closest && e.target.closest('.t706 .t-submit');
+      if (!btn) return;
+      var form = btn.closest('form');
+      if (form) onClick(form);
+    } catch (x) {}
+  }, true);
+
+  document.addEventListener('tildaform:beforesend', function (e) {
+    try {
+      var form = cartForm(e.target); if (!form) return;
+      if (!A.id || A.done) onClick(form);
+      A.sent = true;
+      clearTimeout(A.nosendT);
+      send(base('beforesend', { f: snapshot(form) }));
+      clearTimeout(A.stallT);
+      A.stallT = setTimeout(function () {
+        if (A.done) return;
+        clarity('event', 'checkout_stall');
+        send(base('stall', { f: snapshot(form), detail: 'no answer in ' + STALL_MS + 'ms' }), true).then(showHelp);
+      }, STALL_MS);
+    } catch (x) {}
+  });
+
+  document.addEventListener('tildaform:aftersuccess', function (e) {
+    try {
+      if (!cartForm(e.target) || !A.id) return;
+      A.done = true; clearTimers(); hideHelp();
+      clarity('event', 'checkout_success');
+      send(base('success', {}));
+    } catch (x) {}
+  });
+
+  document.addEventListener('tildaform:aftererror', function (e) {
+    try {
+      var form = cartForm(e.target); if (!form || !A.id) return;
+      A.sent = true; clearTimers();
+      clarity('event', 'checkout_form_error');
+      send(base('error', { formErrors: formErrors(form) }));
+    } catch (x) {}
+  });
+
+  /* ---------- повідомлення замість «чорного поля» ---------- */
+  var box = null;
+  function hideHelp() { if (box) { box.remove(); box = null; } }
+  function showHelp(saved) {
+    if (A.done || box) return;
+    try {
+      box = document.createElement('div');
+      box.id = 'rb-checkout-help';
+      box.setAttribute('role', 'dialog');
+      box.style.cssText = 'position:fixed;inset:0;z-index:2147483600;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;font-family:Manrope,system-ui,-apple-system,sans-serif';
+      var title = saved ? 'Ми вже отримали ваше замовлення' : 'Сайт відповідає довше, ніж зазвичай';
+      var text = saved
+        ? 'Сайт відповідає довше, ніж зазвичай, але дані вашого замовлення вже в нас. Менеджер зв’яжеться з вами найближчим часом, щоб усе підтвердити. Нічого повторно оформлювати не потрібно.'
+        : 'Схоже, зв’язок перервався. Напишіть або зателефонуйте нам — оформимо замовлення за кілька хвилин.';
+      box.innerHTML =
+        '<div style="background:#fff;color:#1a1a1a;max-width:380px;width:100%;border-radius:16px;padding:24px 20px;box-shadow:0 10px 40px rgba(0,0,0,.25);text-align:center">' +
+          '<div style="font-size:18px;font-weight:700;line-height:1.3;margin-bottom:10px">' + title + '</div>' +
+          '<div style="font-size:14px;line-height:1.5;color:#444;margin-bottom:18px">' + text + '</div>' +
+          '<a href="' + TG + '" target="_blank" rel="noopener" style="display:block;background:#1a1a1a;color:#fff;text-decoration:none;border-radius:10px;padding:13px;font-size:14px;font-weight:600;margin-bottom:8px">Написати в Telegram</a>' +
+          '<a href="tel:' + PHONE + '" style="display:block;border:1px solid #1a1a1a;color:#1a1a1a;text-decoration:none;border-radius:10px;padding:12px;font-size:14px;font-weight:600;margin-bottom:8px">Зателефонувати ' + PHONE_TXT + '</a>' +
+          '<button type="button" data-rb-close style="background:none;border:0;color:#777;font-size:13px;padding:8px;cursor:pointer;text-decoration:underline">Закрити</button>' +
+        '</div>';
+      box.addEventListener('click', function (e) {
+        if (e.target === box || (e.target.hasAttribute && e.target.hasAttribute('data-rb-close'))) hideHelp();
+      });
+      document.body.appendChild(box);
+      clarity('event', saved ? 'checkout_help_saved' : 'checkout_help_offline');
+    } catch (x) {}
+  }
+
+  window.rbCheckoutGuard = { state: function () { return { id: A.id, done: A.done, sent: A.sent, inApp: inApp }; } };
+})();
+</script>
