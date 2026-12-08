@@ -6291,3 +6291,164 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   } catch (e) {}
 })();
+
+/* ===================== 17. Cart price guard ===================== */
+/* Keeps Tilda's price check from rewriting the prices of cart lines that came
+   from the #order buttons (reproduced 01.12.2026).
+
+   Why: tilda-cart-1.1 -> tcart__updateProductsPrice. When the cart is opened
+   3+ hours after its last change, Tilda asks /api/getpriceproducts/ and gets
+   PRICE_CHANGED with the old prices of the page blocks. The answer is matched
+   to the cart lines by uid||lid; lines from #order buttons have both empty, so
+   the price of EVERY such product in the answer lands on ALL such lines (the
+   last one wins). Result: orders of 27.11–01.12 with prices 690, 430, 389…
+
+   What the section does:
+    1) wraps tcart__updateProductsPrice: lines without uid/lid (#order buttons,
+       upsell) are not sent to the check; just in case, their prices are
+       remembered and put back for 15 s after the call if Tilda rewrote them.
+       (Without this, an upsell line in the cart makes the server answer
+       NOT_FOUND_PRODUCT and Tilda deletes ALL such lines — the cart empties.)
+    2) heals carts that are already broken: lines "Name [sku:X]" without
+       uid/lid (except upsell ".", constructor sets "(у наборі)", promos
+       "1+1", "3=1"… and 1 ₴ gifts) get the price from window.RB_PRICES (the
+       single price list in the footer) — on load, when the cart opens and
+       once a second.
+
+   Diagnostics: rbPriceGuard.report() in the console; dataLayer event
+   rb_price_guard (action: restore / heal).
+   Off switch: window.RB_PRICE_GUARD_OFF = true before this script.
+
+   Moved from the Tilda footer block rec6410013903 (01.12.2026). While that
+   block is still in the footer, it sees window.rbPriceGuard from the head and
+   does nothing. */
+(function () {
+  'use strict';
+  if (window.rbPriceGuard || window.RB_PRICE_GUARD_OFF) return;
+  if (/^\/thanks/.test(location.pathname)) return;
+
+  var PROMO = /(1\s*[=+]\s*[1-4]|[2-4]\s*(?:=|за)\s*(?:ціною\s*|ціну\s*)?1(?![0-9])|(?:^|[^a-zа-яіїє])[xх×]\s*[2-4](?![0-9])|[2-4]\s*[xх×](?![a-zа-я])|[2-4]\s*шт|[2-4]\s*по\s*ціні|[2-4]\s*бокс|подарун|друг[аи]\s*в\s*подар)/i;
+  var RESTORE_MS = 15000;
+  var events = [];
+
+  function num(v) { var n = parseFloat(String(v == null ? '' : v).replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; }
+  function qty(v) { var n = parseInt(v, 10); return isNaN(n) || n < 1 ? 1 : n; }
+  function dec(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
+  function live() { var t = window.tcart; return t && Array.isArray(t.products) ? t.products : []; }
+  function idless(p) { return !!p && p.deleted !== 'yes' && !p.uid && !p.lid; }
+  function skuOf(p) { var m = dec(String((p && p.name) || '')).match(/\[sku:([^\]]+)\]/); return m ? m[1].trim() : ''; }
+  function short(p) { return dec(String(p.name || '')).replace(/\s*\[sku:[^\]]*\]/, '').slice(0, 60); }
+  function call(name) { if (typeof window[name] === 'function') { try { window[name](); } catch (e) {} } }
+  function commit() {
+    call('tcart__updateTotalProductsinCartObj');
+    call('tcart__saveLocalObj');
+    call('tcart__reDrawProducts');
+    call('tcart__reDrawTotal');
+    call('tcart__reDrawCartIcon');
+  }
+  function note(action, list) {
+    events.push({ at: new Date().toISOString(), action: action, lines: list });
+    if (events.length > 50) events.shift();
+    try { (window.dataLayer = window.dataLayer || []).push({ event: 'rb_price_guard', rb_price_guard_action: action, rb_price_guard_lines: list.length }); } catch (e) {}
+    try { if (window.console && console.info) console.info('[rb-price-guard] ' + action, list); } catch (e) {}
+  }
+
+  /* The price the line must have by the single price list, or null — the line is not ours (upsell, constructor, promo, gift) */
+  function rightPrice(p) {
+    if (!idless(p)) return null;
+    var name = dec(String(p.name || ''));
+    if (/^\s*\./.test(name) || /\(у наборі\)/i.test(name) || PROMO.test(name)) return null;
+    var sku = skuOf(p); if (!sku) return null;
+    var rb = window.RB_PRICES && window.RB_PRICES[sku];
+    if (!(rb > 1)) return null;
+    if (num(p.price) <= 1) return null;
+    return Math.round(rb);
+  }
+
+  /* 2) Healing: a line "Name [sku:X]" with a price not from the price list */
+  function heal(reason) {
+    var fixed = [];
+    var ps = live();
+    for (var i = 0; i < ps.length; i++) {
+      var p = ps[i], want = rightPrice(p);
+      if (want === null || Math.round(num(p.price)) === want) continue;
+      fixed.push({ name: short(p), sku: skuOf(p), from: num(p.price), to: want, reason: reason });
+      p.price = want;
+      p.amount = want * qty(p.quantity);
+    }
+    if (fixed.length) { commit(); note('heal', fixed); }
+    return fixed.length;
+  }
+
+  /* 1) Wrapper around Tilda's price check: put back the prices of lines without uid/lid that it rewrote */
+  function wrapCheck() {
+    var orig = window.tcart__updateProductsPrice;
+    if (typeof orig !== 'function' || orig.__rbGuard) return !!(orig && orig.__rbGuard);
+    var wrapped = function () {
+      var snap = [];
+      var ps = live();
+      for (var i = 0; i < ps.length; i++) {
+        var p = ps[i];
+        if (!idless(p) || /\(у наборі\)/i.test(dec(String(p.name || '')))) continue;
+        snap.push({ p: p, name: p.name, price: num(p.price) });
+      }
+      /* Lines without uid/lid are not sent to the check: for the call, tcart.products holds only catalog products.
+         Otherwise the server answers PRICE_CHANGED / NOT_FOUND_PRODUCT for them, and Tilda rewrites the price or DELETES
+         all such lines at once (the cart empties if it has an upsell). Tilda handles the answer with the full cart. */
+      var t = window.tcart, full = t && Array.isArray(t.products) ? t.products : null, res;
+      if (full) t.products = full.filter(function (p) { return p && (p.uid || p.lid); });
+      try { res = orig.apply(this, arguments); }
+      finally { if (full && t.products !== full) { t.products = full; call('tcart__saveLocalObj'); } }
+      if (snap.length) {
+        var until = Date.now() + RESTORE_MS;
+        var iv = setInterval(function () {
+          var back = [];
+          var cur = live();
+          for (var j = 0; j < snap.length; j++) {
+            var e = snap[j], q = e.p;
+            if (cur.indexOf(q) === -1) { // the cart was re-read from localStorage — find the line by name
+              q = null;
+              for (var k = 0; k < cur.length; k++) if (idless(cur[k]) && cur[k].name === e.name) { q = cur[k]; break; }
+            }
+            if (!q || q.deleted === 'yes') continue;
+            if (num(q.price) !== e.price) {
+              back.push({ name: short(q), sku: skuOf(q), tilda: num(q.price), kept: e.price });
+              q.price = e.price;
+              q.amount = e.price * qty(q.quantity);
+            }
+          }
+          if (back.length) { commit(); note('restore', back); }
+          if (Date.now() > until) clearInterval(iv);
+        }, 100);
+      }
+      return res;
+    };
+    wrapped.__rbGuard = true;
+    window.tcart__updateProductsPrice = wrapped;
+    return true;
+  }
+
+  function wrapOpen() {
+    var orig = window.tcart__openCart;
+    if (typeof orig !== 'function' || orig.__rbGuard) return;
+    var w = function () { heal('open'); var r = orig.apply(this, arguments); setTimeout(function () { heal('open+'); }, 600); return r; };
+    for (var k in orig) { if (Object.prototype.hasOwnProperty.call(orig, k)) w[k] = orig[k]; }
+    w.__rbGuard = true;
+    window.tcart__openCart = w;
+  }
+
+  var tries = 0;
+  var boot = setInterval(function () {
+    tries++;
+    var ok = wrapCheck();
+    wrapOpen();
+    if (window.RB_PRICES && live().length) heal('load');
+    if ((ok && window.RB_PRICES) || tries > 600) clearInterval(boot); // up to 60 s
+  }, 100);
+  setInterval(function () { try { wrapCheck(); wrapOpen(); heal('tick'); } catch (e) {} }, 1000);
+
+  window.rbPriceGuard = {
+    heal: heal,
+    report: function () { return { wrapped: !!(window.tcart__updateProductsPrice && window.tcart__updateProductsPrice.__rbGuard), events: events.slice() }; }
+  };
+})();

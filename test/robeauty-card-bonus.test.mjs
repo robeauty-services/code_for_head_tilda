@@ -19,7 +19,8 @@ const source = readFileSync(new URL("../src/head.js", import.meta.url), "utf8");
 const lines = source.split("\n");
 const start = lines.findIndex((l) => l.startsWith("/* ===================== 16. Card payment incentive"));
 assert.ok(start > -1, "no header 16");
-const block = lines.slice(start).join("\n");
+const end = lines.findIndex((l) => l.startsWith("/* ===================== 17. Cart price guard"));
+const block = lines.slice(start, end).join("\n");
 
 const MAIN_FORM = "form665507684";
 const NOW = 1_700_000_000_000;
