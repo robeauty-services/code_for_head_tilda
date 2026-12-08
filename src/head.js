@@ -4678,12 +4678,26 @@ document.addEventListener("DOMContentLoaded", function () {
 
 /* ===================== 12. Cart snapshot ===================== */
 /* Sends the cart contents, the UTM tags and what the customer typed into the
-   cart form to our server the moment an order with online payment is
-   submitted, before the customer leaves for WayForPay.
+   cart form to our server the moment an order is submitted, before the
+   customer leaves for WayForPay or /thanks — whatever the payment.
    The `unpaidLeads` cron in kommo-service appends that snapshot to the deal
-   note when the order is never paid: by then the browser is long gone and
-   nothing on our side knows what was in the cart or where the customer came
-   from. Backend: tilda-orders, POST /api/tilda-orders/cart-snapshot.
+   note when an online order is never paid: by then the browser is long gone
+   and nothing on our side knows what was in the cart or where the customer
+   came from. Backend: tilda-orders, POST /api/tilda-orders/cart-snapshot.
+
+   Every order of the main cart and of the /thanks upsell cart also gets
+   `localStorage.rb_order_snapshot` — what the /thanks payment offer (a T123
+   block) reads:
+     { v: 1, token, order, payment, amount, ts, parent? }
+   token   — random, 16 bytes base64url; its sha256 is stored with the
+             snapshot, so the token leads to exactly this order. An online
+             main order reuses its /payment-result token (one per order).
+   payment — Tilda's `paymentsystem`, as the deal gets it: cash / wayforpay.
+   amount  — the sum to pay after the promo code and bonuses, for display
+             only (null when Tilda gave none); the server uses the deal's.
+   ts      — creation time, ms; the same order keeps its first token and ts.
+   parent  — upsells only: the main order made up to 90 minutes earlier.
+   The upsell cart sends only { order_no, t, page_url, details.parent_order }.
 
    `details` carries a whitelist and nothing else: the name, the delivery
    address, the chosen call option and payment system, the promo code, the
@@ -4711,9 +4725,18 @@ document.addEventListener("DOMContentLoaded", function () {
   try {
     var SNAPSHOT_URL =
       "https://payment-handler.site/api/tilda-orders/cart-snapshot";
-    // Only the main cart: the upsell cart on /thanks is a separate order.
+    // The main cart sends the full snapshot. The upsell cart on /thanks is a
+    // separate order: it sends only its number, token and parent order, so
+    // the /thanks payment offer can add it to the main order's sum.
     var MAIN_CART_FORM_ID = "form665507684";
+    var UPSELL_CART_FORM_ID = "form2235408313";
     var SENT_PREFIX = "rb_cart_snapshot_sent:";
+    // What the /thanks payment offer reads: { v, token, order, payment,
+    // amount, ts }. Written for every order of both carts, whatever the payment.
+    var ORDER_SNAPSHOT_KEY = "rb_order_snapshot";
+    // An upsell is chained to the main order only if it follows it this soon
+    // (the same window as the offer block's CHAIN_MIN).
+    var PARENT_ORDER_MS = 90 * 60 * 1000;
     // The /payment-result token: section 13 reads it, the server gets it too.
     var PAY_LINK_KEY = "rb_pay_link";
     // The server gives the token exactly a day (TOKEN_TTL_HOURS in
@@ -5151,15 +5174,75 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     }
 
-    /* Same rule as section 9: an empty value or `cash` is not an online
-       payment, and only an online payment can stay unpaid. */
-    function paysOnline(form) {
+    /* The payment system as Tilda sends it to the deal (`cash`, `wayforpay`),
+       lowercased; "" when nothing is picked. */
+    function paymentOf(form) {
       var el =
         form.querySelector('input[name="paymentsystem"]:checked') ||
         document.querySelector('.t706 input[name="paymentsystem"]:checked') ||
         document.querySelector('input[name="paymentsystem"]:checked');
-      var value = el && el.value ? String(el.value).toLowerCase() : "";
-      return value !== "" && value !== "cash";
+      return el && el.value ? String(el.value).toLowerCase() : "";
+    }
+
+    /* Same rule as section 9: an empty value or `cash` is not an online
+       payment, and only an online payment can stay unpaid. */
+    function isOnline(payment) {
+      return payment !== "" && payment !== "cash";
+    }
+
+    function readOrderSnapshot() {
+      try {
+        var s = JSON.parse(localStorage.getItem(ORDER_SNAPSHOT_KEY) || "null");
+        return s && s.v === 1 && s.token && s.order ? s : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    /* The sum to pay after the promo code and bonuses, for the offer's first
+       render only (the server takes the deal's own sum). Tilda's final
+       payment amounts first, the cart total as the fallback. */
+    function toPayOf(tildaPayment, cart) {
+      var tp = tildaPayment && Number(tildaPayment.amount);
+      if (isFinite(tp) && tp > 0) return Math.round(tp * 100) / 100;
+      var c = cart && Number(cart.amount);
+      if (isFinite(c) && c > 0) return Math.round(c * 100) / 100;
+      return null;
+    }
+
+    /* The record the /thanks payment offer reads. The same order keeps its
+       token and its first `ts`, so a repeated success changes nothing.
+       `knownToken` — the /payment-result token of an online main order, so
+       one order has one token on the server. Returns null without a token. */
+    function orderSnapshotFor(prev, orderNo, payment, amount, knownToken, now) {
+      if (prev && prev.order === orderNo) {
+        return {
+          v: 1,
+          token: prev.token,
+          order: orderNo,
+          payment: prev.payment || payment,
+          amount: prev.amount != null ? prev.amount : amount,
+          ts: prev.ts,
+        };
+      }
+      var token = knownToken || newToken();
+      if (!token) return null;
+      return { v: 1, token: token, order: orderNo, payment: payment, amount: amount, ts: now };
+    }
+
+    function writeOrderSnapshot(snap) {
+      try {
+        localStorage.setItem(ORDER_SNAPSHOT_KEY, JSON.stringify(snap));
+      } catch (e) {}
+    }
+
+    /* The main order an upsell belongs to: the previous snapshot, if it is a
+       different order made shortly before. */
+    function parentOrderOf(prev, orderNo, now) {
+      if (!prev || prev.order === orderNo) return "";
+      if (typeof prev.ts !== "number" || now - prev.ts > PARENT_ORDER_MS || now < prev.ts) return "";
+      // A second upsell belongs to the same main order as the first one.
+      return prev.parent || prev.order;
     }
 
     /* Tilda can empty `tcart` and the form fields by the time it calls back,
@@ -5185,14 +5268,16 @@ document.addEventListener("DOMContentLoaded", function () {
         var form = e && e.target;
         if (!form || !form.closest) return;
         if (!form.closest(".t706__orderform")) return;
-        if (form.id !== MAIN_CART_FORM_ID) return;
-        if (!paysOnline(form)) {
+        var isMain = form.id === MAIN_CART_FORM_ID;
+        if (!isMain && form.id !== UPSELL_CART_FORM_ID) return;
+        var payment = paymentOf(form);
+        var online = isOnline(payment);
+        if (isMain && !online) {
           // A newer order paid on delivery: the record of an older failed card
           // order must not send this customer to /payment-result (section 14).
           try {
             localStorage.removeItem(PAY_LINK_KEY);
           } catch (err) {}
-          return;
         }
 
         var tildaForm = window.tildaForm;
@@ -5204,6 +5289,24 @@ document.addEventListener("DOMContentLoaded", function () {
           return;
         }
 
+        // The record for the /thanks payment offer, before the redirect.
+        var now = Date.now();
+        var prev = readOrderSnapshot();
+        var parentOrder = isMain ? "" : parentOrderOf(prev, orderNo, now);
+        var snap = orderSnapshotFor(
+          prev,
+          orderNo,
+          payment,
+          toPayOf(tildaForm && tildaForm.tildapayment, window.tcart),
+          isMain && online ? payLinkFor(orderNo, now) : "",
+          now,
+        );
+        if (snap) {
+          if (parentOrder) snap.parent = parentOrder;
+          else if (prev && prev.order === orderNo && prev.parent) snap.parent = prev.parent;
+          writeOrderSnapshot(snap);
+        }
+
         // One snapshot per order, however often the form reports success.
         var sentKey = SENT_PREFIX + orderNo;
         try {
@@ -5211,7 +5314,26 @@ document.addEventListener("DOMContentLoaded", function () {
           sessionStorage.setItem(sentKey, "1");
         } catch (err) {}
 
-        var payToken = payLinkFor(orderNo, Date.now());
+        var payToken = snap ? snap.token : "";
+        if (!isMain) {
+          // The upsell: number, token and parent only — its cart lines are not
+          // in the main cart's storage, and nothing needs them.
+          var upsell = { order_no: orderNo, page_url: String(window.location.href).slice(0, 500) };
+          if (payToken) upsell.t = payToken;
+          if (parentOrder) upsell.details = { parent_order: parentOrder };
+          var upsellBody = buildBody(upsell);
+          if (!upsellBody) return;
+          fetch(SNAPSHOT_URL, {
+            method: "POST",
+            keepalive: true,
+            credentials: "omit",
+            headers: { "Content-Type": "application/json" },
+            body: upsellBody,
+          }).catch(function () {});
+          debug("sent upsell", upsell);
+          return;
+        }
+
         var cart = readCart();
         var payload = { order_no: orderNo };
         if (payToken) payload.t = payToken;
@@ -5265,6 +5387,9 @@ document.addEventListener("DOMContentLoaded", function () {
       collectDetails: collectDetails,
       payLinkFor: payLinkFor,
       buildBody: buildBody,
+      toPayOf: toPayOf,
+      orderSnapshotFor: orderSnapshotFor,
+      parentOrderOf: parentOrderOf,
     };
   } catch (e) {}
 })();
