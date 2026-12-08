@@ -18,6 +18,10 @@
 
 ## 2026-12
 
+### 08.12.2026
+
+- **robeauty.me** — Cart price guard moved from the Tilda footer block rec6410013903 into the head (section 17): Tilda's price check no longer rewrites the prices of #order lines
+
 ### 04.12.2026
 
 - **robeauty.me** — Checkout guard popup and false alarms ([#63](https://github.com/robeauty-services/code_for_head_tilda/pull/63))
