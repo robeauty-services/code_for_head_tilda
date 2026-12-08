@@ -20,7 +20,7 @@
 
 ### 08.12.2026
 
-- **robeauty.me** — Кожне замовлення (основний кошик і допродаж на /thanks, будь-яка оплата) пише `localStorage.rb_order_snapshot` {token, order, payment, amount, ts, parent} і шле знімок кошика з токеном — для блоку «Оплата після оформлення» на /thanks ([#66](https://github.com/robeauty-services/code_for_head_tilda/pull/66))
+- **robeauty.me** — Кожне замовлення (основний кошик і допродаж на /thanks, будь-яка оплата) пише `localStorage.rb_order_snapshot` {token, order, payment, amount, ts, parent} і шле знімок кошика з токеном — для блоку «Оплата після оформлення» на /thanks ([#66](https://github.com/robeauty-services/code_for_head_tilda/pull/66)), реліз robeauty-v1.0.41 · вставлено в Тільду 08.12
 - **robeauty.me** — Cart price guard moved from the Tilda footer block rec6410013903 into the head (section 17): Tilda's price check no longer rewrites the prices of #order lines
 
 ### 04.12.2026
