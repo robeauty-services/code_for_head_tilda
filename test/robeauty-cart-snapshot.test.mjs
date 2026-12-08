@@ -10,6 +10,7 @@
  *   readFormFields / readCartFields    -> the whitelist that makes up `details`
  *   collectDetails                     -> live values first, submit snapshot second
  *   payLinkFor                         -> the /payment-result token for this order
+ *   orderSnapshotFor / parentOrderOf   -> rb_order_snapshot for the /thanks payment offer
  *
  * The block (from the section 12 header to the section 13 one) runs in
  * node:vm with a fake window, document and storage. The handler itself is
@@ -58,6 +59,9 @@ const load = (opts = {}) => {
     setItem: (k, v) => {
       store[k] = String(v);
     },
+    removeItem: (k) => {
+      delete store[k];
+    },
   };
   const sessionStorage = {
     getItem: (k) => (k in session ? session[k] : null),
@@ -72,6 +76,7 @@ const load = (opts = {}) => {
     btoa: "btoa" in opts ? opts.btoa : globalThis.btoa,
     crypto: "crypto" in opts ? opts.crypto : countingCrypto,
     dataLayer: opts.dataLayer,
+    tildaForm: opts.tildaForm,
   };
   const rows = (opts.cartRows ?? []).map((row, i) => ({
     getAttribute: (name) =>
@@ -394,12 +399,13 @@ test("pay link: without btoa the token is hex", () => {
 
 /* ---------- the request the handler actually sends ---------- */
 
-const cartForm = () => ({
-  id: "form665507684",
-  fields: { name: "Іван", paymentsystem: "wayforpay" },
+const cartForm = (payment = "wayforpay", id = "form665507684") => ({
+  id,
+  fields: { name: "Іван", paymentsystem: payment },
   closest: (sel) => (sel === ".t706__orderform" ? {} : null),
-  querySelector: (sel) => (sel === 'input[name="paymentsystem"]:checked' ? { value: "wayforpay" } : null),
+  querySelector: (sel) => (sel === 'input[name="paymentsystem"]:checked' ? { value: payment } : null),
 });
+const orderSnap = (store) => JSON.parse(store.rb_order_snapshot);
 
 test("the sent body carries the order number and the token", () => {
   const dataLayer = [{ ecommerce: { purchase: { actionField: { id: "T202609-1158838403" } } } }];
@@ -514,4 +520,108 @@ test("photo: the cart row is found by Tilda's index, not by DOM order", () => {
   const items = imgOf({ products }, cartRows);
   assert.equal(items[0].img, "https://static.tildacdn.com/krem.jpg");
   assert.equal(items[1].img, "https://static.tildacdn.com/serum.jpg");
+});
+
+/* ---------- rb_order_snapshot: the /thanks payment offer ---------- */
+
+const purchase = (id) => [{ ecommerce: { purchase: { actionField: { id } } } }];
+
+test("order snapshot: a cash order gets a token, is sent with it, and gets no pay link", () => {
+  const r = load({
+    dataLayer: purchase("T202612-1111111111"),
+    tildaForm: { tildapayment: { amount: "1301.5" } },
+    store: { rb_pay_link: JSON.stringify({ v: 1, ref: "2095616_9", order: "9", t: "x".repeat(22), ts: Date.now() }) },
+  });
+  const before = Date.now();
+  r.handlers["tildaform:aftersuccess"]({ target: cartForm("cash") });
+
+  const snap = orderSnap(r.store);
+  assert.equal(snap.v, 1);
+  assert.equal(snap.order, "1111111111");
+  assert.equal(snap.payment, "cash");
+  assert.equal(snap.amount, 1301.5);
+  assert.match(snap.token, /^[A-Za-z0-9_-]{22}$/);
+  assert.ok(snap.ts >= before && snap.ts <= Date.now());
+  assert.equal("parent" in snap, false);
+  assert.equal("rb_pay_link" in r.store, false); // the old card record is dropped, as before
+
+  assert.equal(r.sent.length, 1);
+  const body = JSON.parse(r.sent[0].init.body);
+  assert.equal(body.order_no, "1111111111");
+  assert.equal(body.t, snap.token);
+});
+
+test("order snapshot: an online order shares its token with the pay link", () => {
+  const r = load({ dataLayer: purchase("T202612-2222222222"), store: { tcart: JSON.stringify({ amount: 990, products: [] }) } });
+  r.handlers["tildaform:aftersuccess"]({ target: cartForm("wayforpay") });
+  const snap = orderSnap(r.store);
+  assert.equal(snap.payment, "wayforpay");
+  assert.equal(snap.token, payRecord(r.store).t);
+  assert.equal(JSON.parse(r.sent[0].init.body).t, snap.token);
+});
+
+test("order snapshot: a repeated success keeps the token and the time", () => {
+  const r = load({ dataLayer: purchase("T202612-3333333333") });
+  r.handlers["tildaform:aftersuccess"]({ target: cartForm("cash") });
+  const first = orderSnap(r.store);
+  r.handlers["tildaform:aftersuccess"]({ target: cartForm("cash") });
+  assert.deepEqual(orderSnap(r.store), first);
+  assert.equal(r.sent.length, 1);
+});
+
+test("order snapshot: the amount is Tilda's final sum, else the cart total, else null", () => {
+  assert.equal(api.toPayOf({ amount: "1435" }, { amount: 1500 }), 1435);
+  assert.equal(api.toPayOf({ amount: "" }, { amount: 1500 }), 1500);
+  assert.equal(api.toPayOf(null, null), null);
+  assert.equal(api.toPayOf({ amount: "abc" }, { amount: 0 }), null);
+});
+
+test("order snapshot: no crypto means no record and no `t`", () => {
+  const r = load({ crypto: null, dataLayer: purchase("T202612-4444444444") });
+  r.handlers["tildaform:aftersuccess"]({ target: cartForm("cash") });
+  assert.equal("rb_order_snapshot" in r.store, false);
+  assert.equal("t" in JSON.parse(r.sent[0].init.body), false);
+});
+
+test("order snapshot: /thanks upsells chain to the main order and send a short body", () => {
+  const now = Date.now();
+  const main = { v: 1, token: "m".repeat(22), order: "5555555555", payment: "cash", amount: 1301, ts: now - 60_000 };
+  const r = load({ dataLayer: purchase("T202612-6666666666"), store: { rb_order_snapshot: JSON.stringify(main) } });
+  r.handlers["tildaform:aftersuccess"]({ target: cartForm("cash", "form2235408313") });
+
+  const up = orderSnap(r.store);
+  assert.equal(up.order, "6666666666");
+  assert.equal(up.parent, "5555555555");
+  assert.notEqual(up.token, main.token);
+  const body = JSON.parse(r.sent[0].init.body);
+  assert.deepEqual(Object.keys(body).sort(), ["details", "order_no", "page_url", "t"]);
+  assert.equal(body.details.parent_order, "5555555555");
+  assert.equal(body.t, up.token);
+
+  // A second upsell still belongs to the main order.
+  const r2 = load({ dataLayer: purchase("T202612-7777777777"), store: { rb_order_snapshot: JSON.stringify(up) } });
+  r2.handlers["tildaform:aftersuccess"]({ target: cartForm("cash", "form2235408313") });
+  assert.equal(orderSnap(r2.store).parent, "5555555555");
+});
+
+test("order snapshot: an upsell long after the main order has no parent", () => {
+  const old = { v: 1, token: "m".repeat(22), order: "5555555555", ts: 1_700_000_000_000 };
+  assert.equal(api.parentOrderOf(old, "6666666666", 1_700_000_000_000 + 91 * 60_000), "");
+  assert.equal(api.parentOrderOf(old, "6666666666", 1_700_000_000_000 + 89 * 60_000), "5555555555");
+  assert.equal(api.parentOrderOf(old, "5555555555", 1_700_000_000_000), "");
+  assert.equal(api.parentOrderOf(null, "6666666666", 1_700_000_000_000), "");
+});
+
+test("order snapshot: an upsell never touches the pay link", () => {
+  const link = JSON.stringify({ v: 1, ref: "2095616_9", order: "9", t: "x".repeat(22), ts: Date.now() });
+  const r = load({ dataLayer: purchase("T202612-8888888888"), store: { rb_pay_link: link } });
+  r.handlers["tildaform:aftersuccess"]({ target: cartForm("cash", "form2235408313") });
+  assert.equal(r.store.rb_pay_link, link);
+});
+
+test("order snapshot: other forms are ignored", () => {
+  const r = load({ dataLayer: purchase("T202612-9999999999") });
+  r.handlers["tildaform:aftersuccess"]({ target: cartForm("cash", "form123") });
+  assert.equal("rb_order_snapshot" in r.store, false);
+  assert.equal(r.sent.length, 0);
 });
