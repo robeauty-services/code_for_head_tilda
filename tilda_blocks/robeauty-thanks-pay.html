@@ -299,12 +299,14 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
   var ICON_X = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
   var ICON_OK = function (c, w) { return '<svg width="' + w + '" height="' + w + '" viewBox="0 0 24 24" fill="none" stroke="' + c + '" stroke-width="2.6" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'; };
 
+  // смуга і шторка висять у body, де шрифту сайту немає — беремо шрифт блоку подяки
+  function siteFont(el) { try { var f = getComputedStyle($(CFG.ROOT) || $('.t-records') || document.body).fontFamily; if (f) el.style.fontFamily = f; } catch (e) {} }
   function buildBar() {
     if (bar) return;
     bar = document.createElement('div');
     bar.className = 'rbp-bar'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Оплата замовлення онлайн');
     bar.innerHTML = '<div class="rbp-in"></div>';
-    document.body.appendChild(bar);
+    siteFont(bar); document.body.appendChild(bar);
     bar.addEventListener('click', function (e) { if (e.target.closest('.rbp-go')) openSheet(); });
   }
   function renderBar() {
@@ -359,7 +361,7 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     if (ov) return;
     ov = document.createElement('div'); ov.className = 'rbp-ov'; ov.hidden = true;
     ov.innerHTML = '<div class="rbp-sh" role="dialog" aria-modal="true" aria-labelledby="rbpH"></div>';
-    document.body.appendChild(ov);
+    siteFont(ov); document.body.appendChild(ov);
     ov.addEventListener('click', function (e) {
       if (e.target === ov || e.target.closest('.rbp-x')) return closeSheet();
       var m = e.target.closest('.rbp-m'); if (m && !m.disabled) pay(m.getAttribute('data-m'), m);
