@@ -1,0 +1,614 @@
+<!-- ROBEAUTY · /thanks · «Оплата після оформлення» для замовлень із післяплатою · 08.12.2026
+     Задача: https://app.notion.com/p/4305da0a27e08136ad5dfd165a951774
+     Макет: https://claude.ai/artifact/Bfh5b1rcE81gc6rYnLXksW
+     Окремий блок T123 на сторінці /thanks, ПІСЛЯ блоку подяки rec5745612903 (#rbt). Сторінку подяки не змінює.
+     Що робить:
+       • закріплена смуга внизу «Оплатіть онлайн без комісії · Оплатити N ₴» — лише для свіжого замовлення з післяплатою;
+       • шторка з методами WayForPay: Apple Pay (iPhone) / Google Pay (Android) першою, далі картка і Приват24;
+       • сума = замовлення + допродажі, оформлені на /thanks (ланцюжок замовлень за 90 хв); вигода = 20 ₴ + 2 % суми;
+       • після повернення з оплати (?pay=rescue&ref=…&t=…) перевіряє статус і показує «Оплачено N ₴» перед #rbtS2.
+     Бекенд (Ігор): CREATE_URL і STATUS_URL нижче — контракт у «ROBEAUTY Thanks Oplata Pislia Oformlennia Hipoteza i TZ Ihor 30-11».
+       Без автоматичної ознаки оплати в Kommo (вебхук WayForPay) і блокування ТТН із післяплатою на оплаченому замовленні НЕ ВМИКАТИ.
+     Прапорець GrowthBook «thanks-pay-offer» = 'control' | 'variant' (смуга внизу) | 'inline' (блок під заголовком, перед #rbtS2);
+       група питається лише для замовлень із післяплатою.
+     Події dataLayer: payment_offer_assign, payment_offer_view, payment_offer_open, payment_offer_click (method),
+       payment_offer_success (method), payment_offer_fail (reason). Тег Clarity ab_thanks_pay.
+     Вимкнути: Stop у GrowthBook (усі control). Аварійно: CFG.ENABLED=false.
+     Ручний перегляд: ?rbpay2=variant | ?rbpay2=inline | ?rbpay2=control | ?rbpay2=reset -->
+<style>
+.rbp-bar{position:fixed;left:0;right:0;bottom:0;z-index:9990;box-sizing:border-box;padding:10px 14px calc(12px + env(safe-area-inset-bottom,0px));background:#fff;border-top:1px solid #ececec;box-shadow:0 -8px 20px rgba(0,0,0,.08);font-family:inherit;color:#1a1a1a;transform:translateY(110%);transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+.rbp-bar.on{transform:none}
+.rbp-in{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+.rbp-row{display:flex;align-items:center;gap:10px}
+.rbp-txt{flex:1;min-width:0;font-size:12.5px;line-height:1.3;color:#5f5e5a}
+.rbp-txt b{display:block;font-size:14px;line-height:1.25;color:#1a1a1a;font-weight:600}
+.rbp-txt em,.rbp-cs em,.rbp-g{font-style:normal;font-weight:700;color:#0f6e56;white-space:nowrap}
+.rbp-go{flex:none;min-height:46px;padding:0 14px;border:0;border-radius:10px;background:#1b1b1b;color:#fff;font:inherit;font-size:14px;font-weight:600;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rbp-go:active,.rbp-m:active{transform:scale(.98)}
+.rbp-go:focus-visible,.rbp-m:focus-visible,.rbp-x:focus-visible{outline:2px solid #185fa5;outline-offset:2px}
+.rbp-note{font-size:11.5px;line-height:1.35;border-radius:6px;padding:5px 8px;text-align:center;background:#eef6f2;color:#0f6e56}
+.rbp-note.warn{background:#fdf1e7;color:#8a4a12}
+.rbp-note[hidden],.rbp-err[hidden],.rbp-ov[hidden]{display:none}
+.rbp-wait{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;min-height:46px}
+.rbp-spin{width:18px;height:18px;flex:none;border-radius:50%;border:2px solid #dcdcd8;border-top-color:#1a1a1a;animation:rbpspin .8s linear infinite}
+@keyframes rbpspin{to{transform:rotate(360deg)}}
+.rbp-ov{position:fixed;inset:0;z-index:99990;background:rgba(20,20,20,.45);display:flex;align-items:flex-end;justify-content:center;font-family:inherit;color:#1a1a1a}
+.rbp-sh{width:100%;max-width:520px;max-height:92vh;overflow-y:auto;box-sizing:border-box;background:#fff;border-radius:18px 18px 0 0;padding:8px 16px calc(22px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:10px;animation:rbpup .28s cubic-bezier(.2,.8,.2,1)}
+@keyframes rbpup{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
+.rbp-grab{width:38px;height:4px;border-radius:2px;background:#dcdcd8;margin:0 auto 2px}
+.rbp-hd{display:flex;align-items:flex-start;gap:8px}
+.rbp-hd>div{flex:1;min-width:0}
+.rbp-h{margin:6px 0 0;font-size:19px;line-height:1.25;font-weight:600;color:#1a1a1a}
+.rbp-p{margin:6px 0 0;font-size:13.5px;line-height:1.4;color:#5f5e5a}
+.rbp-p b{color:#1a1a1a;white-space:nowrap}
+.rbp-x{flex:none;width:44px;height:44px;border:0;border-radius:22px;background:#f5f4f2;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.rbp-m{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:52px;padding:0 16px;border:0;border-radius:12px;background:#f5f4f2;color:#1a1a1a;font:inherit;font-size:15px;font-weight:600;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}
+.rbp-m.q{background:#000;color:#fff;justify-content:center}
+.rbp-m small{font-size:12px;font-weight:700;color:#5f5e5a}
+.rbp-m[disabled]{opacity:.55;cursor:default}
+.rbp-m.busy{opacity:1}
+.rbp-err{font-size:13px;line-height:1.4;border-radius:10px;padding:9px 12px;background:#fdf1e7;color:#8a4a12}
+.rbp-ok{display:flex;gap:10px;align-items:flex-start;background:#eef6f2;border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.4}
+.rbp-ok svg{flex:none;margin-top:1px}
+.rbp-ft{text-align:center;font-size:11.5px;color:#6b6b6b}
+.rbp-paid{display:flex;gap:10px;align-items:flex-start;text-align:left;border:1.5px solid #0f6e56;background:#eef6f2;border-radius:12px;padding:12px 14px;margin:12px 0 4px;color:#1a1a1a}
+.rbp-paid i{flex:none;width:24px;height:24px;border-radius:12px;background:#0f6e56;display:flex;align-items:center;justify-content:center}
+.rbp-paid b{display:block;font-size:16px;font-weight:600;color:#0f6e56}
+.rbp-paid span{display:block;font-size:13px;line-height:1.4;margin-top:3px}
+.rbp-paid span.rbp-later{font-size:12px;color:#5f5e5a;margin-top:6px}
+#rbtB>.rbp-card,#rbtB>.rbp-paid{margin:12px 16px 4px}
+.rbp-card{text-align:left;border:0;border-radius:14px;padding:16px 14px 14px;margin:12px 0 4px;background:#f5f4f2;color:#1a1a1a;display:flex;flex-direction:column;gap:8px}
+.rbp-ct{font-size:15px;font-weight:600;line-height:1.25}
+.rbp-cs{font-size:12.5px;line-height:1.4;color:#5f5e5a}
+.rbp-cs b{color:#1a1a1a;white-space:nowrap}
+.rbp-tl{display:flex;flex-direction:column;gap:10px}
+.rbp-m.rbp-t{justify-content:center;gap:8px;min-height:46px;height:46px;padding:0 16px;border-radius:10px;overflow:hidden;background:#fff;border:1px solid #e3e2de;font-size:15px;font-weight:700}
+.rbp-m.rbp-t:hover{border-color:#1a1a1a}
+.rbp-t svg,.rbp-lgs svg,.rbp-t img,.rbp-lgs img{display:block;width:auto;flex:none}
+.rbp-img{object-fit:contain;border-radius:4px}
+.rbp-lgs{gap:2px 4px}
+/* розміри логотипів — як у референсі (PetHouse): на плитці 46 px видимий знак Visa ~17 px заввишки, кола Mastercard ~13 px,
+   Apple Pay ~18 px, Google Pay ~14 px, Приват24 ~17 px; між Visa і Mastercard ~8 px. Картинки сайту 38×24 мають білі поля,
+   тому висота картинки більша за висоту знака. */
+.rbp-t img.rbp-img{width:auto;object-fit:contain;border-radius:0;max-height:46px}
+.rbp-t img[data-rbp-lg=visa]{height:45px}
+.rbp-t img[data-rbp-lg=mc]{height:22px;margin-left:-12px}
+.rbp-t img[data-rbp-lg=applepay]{height:36px}
+.rbp-t img[data-rbp-lg=googlepay]{height:28px}
+.rbp-t img[data-rbp-lg=p24]{height:18px}
+.rbp-lgs img.rbp-img{width:auto;height:24px;object-fit:contain;border-radius:0}
+.rbp-lgs img[data-rbp-lg=p24]{height:20px}
+.rbp-p24{font-size:16px;font-weight:700;letter-spacing:.01em;color:#1a1a1a}
+.rbp-lgs{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+.rbp-lgs .rbp-p24{font-size:11px}
+/* лапка monobank — той самий спрайт, що в кошику (тест оплати, 26.11) */
+.rbp-mono{display:inline-block;flex:none;width:21px;height:21px;border-radius:5px;background-repeat:no-repeat;background-size:119.4px 50.7px;background-position:-68.5px -15.1px}
+.rbp-monot{font-size:14px;font-weight:700;color:#1a1a1a;white-space:nowrap}
+.rbp-card .rbp-ct{text-align:center;font-size:17px}
+.rbp-card .rbp-cs{text-align:center}
+.rbp-card .rbp-fine{text-align:center;font-size:11.5px;color:#6b6b6b}
+.rbp-card .rbp-wait{min-height:40px}
+html.rbp-lock,html.rbp-lock body{overflow:hidden}
+html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!important;transition:transform .3s ease}
+@media (max-width:359px){.rbp-go{font-size:13px;padding:0 10px}.rbp-txt b{font-size:13px}}
+@media (prefers-reduced-motion:reduce){.rbp-bar,.rbp-sh,.rbp-lift{transition:none!important;animation:none!important}.rbp-spin{animation-duration:2s}}
+</style>
+<script>
+(function () {
+  'use strict';
+  if (window.rbThanksPay) return;
+
+  var CFG = {
+    ENABLED: true,                       // аварійний вимикач
+    FLAG: 'thanks-pay-offer', VARIANT: 'variant', INLINE: 'inline', CONTROL: 'control',
+    TEST_KEY: 'thanks_pay',              // мітка в ab_variant для Ігоря: thanks_pay:variant
+    PREVIEW_PARAM: 'rbpay2', GB_TIMEOUT: 2500,
+    CREATE_URL: 'https://payment-handler.site/kommo_service/payment-rescue/create',
+    STATUS_URL: 'https://payment-handler.site/kommo_service/payment-rescue/status',
+    RETURN_PARAM: 'pay', RETURN_VALUE: 'rescue',
+    STORE: 'rb_thanks_pay',
+    FRESH_MIN: 30,                       // знімок замовлення свіжий, як для rb_order_payment
+    CHAIN_MIN: 90,                       // допродажі, оформлені за цей час після основного замовлення, додаються до суми
+    // Значення rb_order_snapshot.payment для післяплати НЕ ПЕРЕВІРЕНО (див. ТЗ 30.11, п. 11.1).
+    // CARD_RE — що вважаємо онлайн-оплатою; COD_RE — якщо задати, показуємо лише при збігу (надійніше; задати після тестового замовлення).
+    CARD_RE: /wayforpay|card|картк|online|онлайн|liqpay|mono|apple|google/i,
+    COD_RE: null,
+    FEE_FIXED: 20, FEE_PCT: 0.02,        // комісія НП за післяплату — звірити з чинним тарифом
+    POLL_MS: 2500, POLL_MAX: 16, TIMEOUT_MS: 12000,
+    // Де стає блок (варіант inline) і картка «Оплачено». Перевірено на живій /thanks 08.12: блок допродажу — покроковий
+    // «Дозберіть повний протокол» (#rbtB), плашка #rbtS2 прихована. Порядок спроб: після зеленого рядка «Замовлення … прийнято»
+    // (.rbtb-ok) → на фінальному екрані після «№» (.rbtb-fin-n) → перед видимою #rbtS2 (старий вигляд) → на початку #rbt.
+    // #rbtB перемальовується на кожному кроці, тож блок повертається на місце сам (MutationObserver).
+    AFTER: ['#rbtB .rbtb-ok', '#rbtB .rbtb-fin-n'], ANCHOR: '#rbtS2', ROOT: '#rbt',
+    LIFT: ['.t706__carticon', '.t-chatbot', '.t898', '#bingc-phone-button', '.b24-widget-button-wrapper', 'jdiv', '#helpcrunch-container'],
+    // Логотип Приват24. Зараз — мініатюра з пошуку Google (може змінитись або зникнути):
+    // завантажити офіційний файл у Tilda і підставити його посилання. Не завантажився — пишемо «Приват24» текстом.
+    // «Покупка частинами від monobank» через WayForPay (метод вмикається в кабінеті WayForPay). Порожній MONO_SPRITE — плитку не показуємо.
+    // MONO_MIN — мінімальна сума для покупки частинами (звірити з умовами monobank / WayForPay); менше — плитки немає.
+    MONO_SPRITE: 'https://static.tildacdn.net/tild3839-6636-4030-b932-386365306462/money4.png',
+    MONO_MIN: 0,
+    P24_LOGO: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcS1iZLEjIlrqCn79iPnD_ugA6BlJ7m3vhBSRYrhY7ETsw&s=10',
+    // Логотипи сайту (ті самі, що в блоці .bx-cards). Якщо картинка не завантажилась — підставляється векторна марка.
+    LOGO_URL: {
+      visa: 'https://static.tildacdn.net/tila3964-3565-4435-a362-643735303365/Item__Img.jpg',
+      mc: 'https://static.tildacdn.net/tila3138-6665-4833-a565-346165373736/Item__Img-1.jpg',
+      googlepay: 'https://static.tildacdn.net/tila6361-6435-4962-a635-313965663231/Item__Img-2.jpg',
+      applepay: 'https://static.tildacdn.net/tila6330-3033-4938-b838-643363353939/Item__Img-3.jpg'
+    }
+  };
+
+  var hooks = window.RBP_HOOKS || {};    // лише для прев'ю: post / get / go / now / device
+  var html = document.documentElement, MEM = {}, st = null, variant = null, view = 'hidden';
+  var bar, ov, lastFocus = null, pollN = 0, pollTimer = null, viewSent = false, busy = false;
+
+  /* ---------- утиліти ---------- */
+  function now() { return hooks.now ? hooks.now() : Date.now(); }
+  function ls(k, v) {
+    if (hooks.store) { var S = hooks.store; if (v === undefined) return S[k] == null ? null : S[k]; if (v === null) delete S[k]; else S[k] = v; return null; }
+    try {
+      if (v === undefined) return localStorage.getItem(k);
+      if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v);
+    } catch (e) { if (v === undefined) return MEM[k] == null ? null : MEM[k]; if (v === null) delete MEM[k]; else MEM[k] = v; }
+    return null;
+  }
+  function ss(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} return null; }
+  function json(s) { try { return s ? JSON.parse(s) : null; } catch (e) { return null; } }
+  function ms(t) { var n = typeof t === 'number' ? t : (/^\d+$/.test(String(t || '')) ? +t : Date.parse(t)); if (!isFinite(n) || !n) return 0; return n < 1e12 ? n * 1000 : n; }
+  function money(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₴'; }
+  function fee(n) { return Math.round(CFG.FEE_FIXED + n * CFG.FEE_PCT); }
+  // номер замовлення Tilda (той, що потрапляє в угоду Kommo) — ключ, яким події сайту зшиваються з угодами
+  function orderId() {
+    if (st && st.orderId) return st.orderId;
+    var u = json(ls('user_purchase_info')), lp = u && u.last_purchase;
+    return lp && now() - ms(lp.savedAt) < CFG.CHAIN_MIN * 6e4 ? String(lp.transaction_id || lp.order_id_visible || '') : '';
+  }
+  function push(o) { try { o.order_id = orderId(); o.ab_test = CFG.TEST_KEY; o.ab_variant = CFG.TEST_KEY + ':' + (variant || CFG.CONTROL); (window.dataLayer = window.dataLayer || []).push(o); } catch (e) {} }
+  function qs(k) { try { return new URLSearchParams(location.search).get(k); } catch (e) { return null; } }
+  function $(s, r) { return (r || document).querySelector(s); }
+  function save() { ls(CFG.STORE, st ? JSON.stringify(st) : null); }
+  function total() { if (!st || !st.main) return 0; var t = st.main.amount; (st.extra || []).forEach(function (x) { t += x.amount; }); return st.server && st.server.key === chainKey() ? st.server.amount : t; }
+  function chainKey() { return [st.main.token].concat((st.extra || []).map(function (x) { return x.token; })).join('|'); }
+  function tokens() { return [st.main.token].concat((st.extra || []).map(function (x) { return x.token; }).filter(function (t) { return t.indexOf('local:') !== 0; })); }
+
+  /* ---------- замовлення ---------- */
+  function readOrder() {
+    var s = json(ls('rb_order_snapshot')), p = json(ls('rb_order_payment'));
+    if (!s || !s.token) return null;
+    var ts = ms(s.ts); if (!ts || now() - ts > CFG.FRESH_MIN * 6e4) return null;
+    var amt = (p && +p.to_pay > 0 && now() - ms(p.savedAt) < CFG.FRESH_MIN * 6e4) ? +p.to_pay : +s.amount || 0;
+    var pay = String(s.payment || '');
+    var cod = !!pay && !s.payRef && !CFG.CARD_RE.test(pay) && (!CFG.COD_RE || CFG.COD_RE.test(pay));
+    return { token: String(s.token), ts: ts, amount: Math.round(amt), cod: cod };
+  }
+  function syncChain() {
+    st = json(ls(CFG.STORE));
+    if (st && (!st.main || now() - st.main.ts > CFG.CHAIN_MIN * 6e4 * 4)) st = null;   // старий запис
+    var o = readOrder();
+    if (!o) return;
+    if (st && st.main.token === o.token) { if (!st.paid && o.amount > 0) st.main.amount = o.amount; return; }
+    if (st && (st.extra || []).some(function (x) { return x.token === o.token; })) return;
+    if (st && o.ts > st.main.ts && o.ts - st.main.ts < CFG.CHAIN_MIN * 6e4) {
+      // нове замовлення невдовзі після основного = допродаж з /thanks
+      if (o.cod && !st.paid) { st.extra = st.extra || []; st.extra.push({ token: o.token, amount: o.amount, ts: o.ts }); st.bump = o.amount; }
+      else if (o.cod && st.paid) st.lateCod = true;
+      return;
+    }
+    st = o.cod && o.amount > 0 ? { main: { token: o.token, ts: o.ts, amount: o.amount }, extra: [] } : null;
+    if (st) { st.orderId = ''; st.orderId = orderId(); }
+  }
+
+  /* ---------- група тесту ---------- */
+  function known(v) { return v === CFG.VARIANT || v === CFG.INLINE || v === CFG.CONTROL; }
+  function resolve(cb) {
+    var done = false, fin = function (v) { if (done) return; done = true; variant = v; cb(v); };
+    if (!CFG.ENABLED) return fin(CFG.CONTROL);
+    if (hooks.variant) return fin(typeof hooks.variant === 'function' ? hooks.variant() : hooks.variant);
+    var p = qs(CFG.PREVIEW_PARAM);
+    if (p === 'reset') { ss('rbpay2_preview', null); p = null; }
+    else if (known(p)) ss('rbpay2_preview', p); else p = ss('rbpay2_preview');
+    if (known(p)) return fin(p);
+    if (st && st.ab) return fin(st.ab);
+    window.growthbook_queue = window.growthbook_queue || [];
+    window.growthbook_queue.push(function (gb) { try { var v = gb.getFeatureValue(CFG.FLAG, CFG.CONTROL); fin(known(v) ? v : CFG.CONTROL); } catch (e) { fin(CFG.CONTROL); } });
+    setTimeout(function () { fin(CFG.CONTROL); }, CFG.GB_TIMEOUT);
+  }
+
+  /* ---------- пристрій ---------- */
+  function quick() {
+    if (hooks.device) return hooks.device();
+    try { if (window.ApplePaySession && window.ApplePaySession.canMakePayments && window.ApplePaySession.canMakePayments()) return 'applepay'; } catch (e) {}
+    var ua = navigator.userAgent || '';
+    if (/Android/i.test(ua) && /Chrome\//.test(ua) && !/; wv\)|FBAN|FBAV|Instagram|TikTok|musical_ly/i.test(ua)) return 'googlepay';
+    return '';
+  }
+  var QUICK = { applepay: 'Apple Pay', googlepay: 'Google Pay' };
+  // Марки платіжних систем: векторні контури з набору simple-icons (CC0), Mastercard — стандартна геометрія двох кіл.
+  var LOGO = {
+    "visa": "<svg viewBox=\"0.00 8.12 24.00 7.75\" height=\"H\" aria-hidden=\"true\"><path fill=\"#1A1F71\" d=\"M9.112 8.262L5.97 15.758H3.92L2.374 9.775c-.094-.368-.175-.503-.461-.658C1.447 8.864.677 8.627 0 8.479l.046-.217h3.3a.904.904 0 01.894.764l.817 4.338 2.018-5.102zm8.033 5.049c.008-1.979-2.736-2.088-2.717-2.972.006-.269.262-.555.822-.628a3.66 3.66 0 011.913.336l.34-1.59a5.207 5.207 0 00-1.814-.333c-1.917 0-3.266 1.02-3.278 2.479-.012 1.079.963 1.68 1.698 2.04.756.367 1.01.603 1.006.931-.005.504-.602.725-1.16.734-.975.015-1.54-.263-1.992-.473l-.351 1.642c.453.208 1.289.39 2.156.398 2.037 0 3.37-1.006 3.377-2.564m5.061 2.447H24l-1.565-7.496h-1.656a.883.883 0 00-.826.55l-2.909 6.946h2.036l.405-1.12h2.488zm-2.163-2.656l1.02-2.815.588 2.815zm-8.16-4.84l-1.603 7.496H8.34l1.605-7.496z\"/></svg>",
+    "mc": "<svg viewBox=\"0 0 32 20\" height=\"H\" aria-hidden=\"true\"><circle cx=\"10\" cy=\"10\" r=\"10\" fill=\"#EB001B\"/><circle cx=\"22\" cy=\"10\" r=\"10\" fill=\"#F79E1B\"/><path fill=\"#FF5F00\" d=\"M16 2a10 10 0 0 1 0 16a10 10 0 0 1 0-16z\"/></svg>",
+    "applepay": "<svg viewBox=\"0.00 4.32 24.00 15.37\" height=\"H\" aria-hidden=\"true\"><path fill=\"#000\" d=\"M2.15 4.318a42.16 42.16 0 0 0-.454.003c-.15.005-.303.013-.452.04a1.44 1.44 0 0 0-1.06.772c-.07.138-.114.278-.14.43-.028.148-.037.3-.04.45A10.2 10.2 0 0 0 0 6.222v11.557c0 .07.002.138.003.207.004.15.013.303.04.452.027.15.072.291.142.429a1.436 1.436 0 0 0 .63.63c.138.07.278.115.43.142.148.027.3.036.45.04l.208.003h20.194l.207-.003c.15-.004.303-.013.452-.04.15-.027.291-.071.428-.141a1.432 1.432 0 0 0 .631-.631c.07-.138.115-.278.141-.43.027-.148.036-.3.04-.45.002-.07.003-.138.003-.208l.001-.246V6.221c0-.07-.002-.138-.004-.207a2.995 2.995 0 0 0-.04-.452 1.446 1.446 0 0 0-1.2-1.201 3.022 3.022 0 0 0-.452-.04 10.448 10.448 0 0 0-.453-.003zm0 .512h19.942c.066 0 .131.002.197.003.115.004.25.01.375.032.109.02.2.05.287.094a.927.927 0 0 1 .407.407.997.997 0 0 1 .094.288c.022.123.028.258.031.374.002.065.003.13.003.197v11.552c0 .065 0 .13-.003.196-.003.115-.009.25-.032.375a.927.927 0 0 1-.5.693 1.002 1.002 0 0 1-.286.094 2.598 2.598 0 0 1-.373.032l-.2.003H1.906c-.066 0-.133-.002-.196-.003a2.61 2.61 0 0 1-.375-.032c-.109-.02-.2-.05-.288-.094a.918.918 0 0 1-.406-.407 1.006 1.006 0 0 1-.094-.288 2.531 2.531 0 0 1-.032-.373 9.588 9.588 0 0 1-.002-.197V6.224c0-.065 0-.131.002-.197.004-.114.01-.248.032-.375.02-.108.05-.199.094-.287a.925.925 0 0 1 .407-.406 1.03 1.03 0 0 1 .287-.094c.125-.022.26-.029.375-.032.065-.002.131-.002.196-.003zm4.71 3.7c-.3.016-.668.199-.88.456-.191.22-.36.58-.316.918.338.03.675-.169.888-.418.205-.258.345-.603.308-.955zm2.207.42v5.493h.852v-1.877h1.18c1.078 0 1.835-.739 1.835-1.812 0-1.07-.742-1.805-1.808-1.805zm.852.719h.982c.739 0 1.161.396 1.161 1.089 0 .692-.422 1.092-1.164 1.092h-.979zm-3.154.3c-.45.01-.83.28-1.05.28-.235 0-.593-.264-.981-.257a1.446 1.446 0 0 0-1.23.747c-.527.908-.139 2.255.374 2.995.249.366.549.769.944.754.373-.014.52-.242.973-.242.454 0 .586.242.98.235.41-.007.667-.366.915-.733.286-.417.403-.82.41-.841-.007-.008-.79-.308-.797-1.209-.008-.754.615-1.113.644-1.135-.352-.52-.9-.578-1.09-.593a1.123 1.123 0 0 0-.092-.002zm8.204.397c-.99 0-1.606.533-1.652 1.256h.777c.072-.358.369-.586.845-.586.502 0 .803.266.803.711v.309l-1.097.064c-.951.054-1.488.484-1.488 1.184 0 .72.548 1.207 1.332 1.207.526 0 1.032-.281 1.264-.727h.019v.659h.788v-2.76c0-.803-.62-1.317-1.591-1.317zm1.94.072l1.446 4.009c0 .003-.073.24-.073.247-.125.41-.33.571-.711.571-.069 0-.206 0-.267-.015v.666c.06.011.267.019.335.019.83 0 1.226-.312 1.568-1.283l1.5-4.214h-.868l-1.012 3.259h-.015l-1.013-3.26zm-1.167 2.189v.316c0 .521-.45.917-1.024.917-.442 0-.731-.228-.731-.579 0-.342.278-.56.769-.593z\"/></svg>",
+    "googlepay": "<svg viewBox=\"0.00 7.23 24.00 9.53\" height=\"H\" aria-hidden=\"true\"><path fill=\"#3C4043\" d=\"M3.963 7.235A3.963 3.963 0 00.422 9.419a3.963 3.963 0 000 3.559 3.963 3.963 0 003.541 2.184c1.07 0 1.97-.352 2.627-.957.748-.69 1.18-1.71 1.18-2.916a4.722 4.722 0 00-.07-.806H3.964v1.526h2.14a1.835 1.835 0 01-.79 1.205c-.356.241-.814.379-1.35.379-1.034 0-1.911-.697-2.225-1.636a2.375 2.375 0 010-1.517c.314-.94 1.191-1.636 2.225-1.636a2.152 2.152 0 011.52.594l1.132-1.13a3.808 3.808 0 00-2.652-1.033zm6.501.55v6.9h.886V11.89h1.465c.603 0 1.11-.196 1.522-.588a1.911 1.911 0 00.635-1.464 1.92 1.92 0 00-.635-1.456 2.125 2.125 0 00-1.522-.598zm2.427.85a1.156 1.156 0 01.823.365 1.176 1.176 0 010 1.686 1.171 1.171 0 01-.877.357H11.35V8.635h1.487a1.156 1.156 0 01.054 0zm4.124 1.175c-.842 0-1.477.308-1.907.925l.781.491c.288-.417.68-.626 1.175-.626a1.255 1.255 0 01.856.323 1.009 1.009 0 01.366.785v.202c-.34-.193-.774-.289-1.3-.289-.617 0-1.11.145-1.479.434-.37.288-.554.677-.554 1.165a1.476 1.476 0 00.525 1.156c.35.308.785.463 1.305.463.61 0 1.098-.27 1.465-.81h.038v.655h.848v-2.909c0-.61-.19-1.09-.568-1.44-.38-.35-.896-.525-1.551-.525zm2.263.154l1.946 4.422-1.098 2.38h.915L24 9.963h-.965l-1.368 3.391h-.02l-1.406-3.39zm-2.146 2.368c.494 0 .88.11 1.156.33 0 .372-.147.696-.44.973a1.413 1.413 0 01-.997.414 1.081 1.081 0 01-.69-.232.708.708 0 01-.293-.578c0-.257.12-.47.363-.647.24-.173.54-.26.9-.26Z\"/></svg>"
+    };
+  function svgLogo(k, h) { return LOGO[k].replace('height="H"', 'height="' + h + '"'); }
+  // картинка сайту 38×24 → висота h; векторна марка в запасі має свою висоту (sh)
+  function logo(k, h, sh) {
+    var u = CFG.LOGO_URL && CFG.LOGO_URL[k];
+    if (!u) return svgLogo(k, sh || h);
+    return '<img class="rbp-img" src="' + u + '" alt="" height="' + h + '" width="' + Math.round(h * 38 / 24) + '" decoding="async" data-rbp-lg="' + k + '" data-sh="' + (sh || h) + '">';
+  }
+  document.addEventListener('error', function (e) {
+    var im = e.target;
+    if (!im || !im.getAttribute || !im.getAttribute('data-rbp-lg')) return;
+    var k = im.getAttribute('data-rbp-lg'), tmp = document.createElement('span');
+    tmp.innerHTML = k === 'p24' ? P24_TXT : svgLogo(k, +im.getAttribute('data-sh') || 16);
+    if (im.parentNode) im.parentNode.replaceChild(tmp.firstChild, im);
+  }, true);
+  var P24_TXT = '<span class="rbp-p24">Приват24</span>';
+  function mono() { return '<i class="rbp-mono" aria-hidden="true" style="background-image:url(' + CFG.MONO_SPRITE + ')"></i>'; }
+  function monoOk() { return !!CFG.MONO_SPRITE && total() >= (CFG.MONO_MIN || 0); }
+  function p24(h) { return CFG.P24_LOGO ? '<img class="rbp-img" src="' + CFG.P24_LOGO.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '" alt="Приват24" height="' + h + '" decoding="async" data-rbp-lg="p24">' : P24_TXT; }
+  var TILE = {
+    // розміри на плитці задає CSS (.rbp-t img[data-rbp-lg=…]); третій аргумент — висота векторної марки, якщо картинка не завантажилась
+    applepay: ['Оплатити через Apple Pay', function () { return logo('applepay', 36, 24); }],
+    googlepay: ['Оплатити через Google Pay', function () { return logo('googlepay', 28, 15); }],
+    card: ['Оплатити карткою Visa або Mastercard', function () { return logo('visa', 45, 16) + logo('mc', 22, 15); }],
+    privat24: ['Оплатити через Приват24', function () { return p24(18); }],
+    // «частинами» і кількість платежів людина обирає вже на сторінці WayForPay (наступний крок)
+    mono_parts: ['Оплатити через monobank, зокрема покупкою частинами', function () { return mono() + '<span class="rbp-monot">monobank</span>'; }]
+  };
+  function tiles() {
+    var q = quick();
+    return '<div class="rbp-tl">' + (q ? [q] : []).concat(['card', 'privat24'], monoOk() ? ['mono_parts'] : []).map(function (m) {
+      return '<button type="button" class="rbp-m rbp-t" data-m="' + m + '" aria-label="' + TILE[m][0] + '">' + TILE[m][1]() + '</button>';
+    }).join('') + '</div>';
+  }
+  function logoRow() {
+    var q = quick();
+    return (q === 'applepay' ? logo('applepay', 24, 18) : q === 'googlepay' ? logo('googlepay', 24, 13) : '') + logo('visa', 24, 10) + logo('mc', 24, 15) + p24(20) + (monoOk() ? mono() : '');
+  }
+
+  /* ---------- мережа ---------- */
+  function withTimeout(p) { return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej('timeout'); }, CFG.TIMEOUT_MS); })]); }
+  function post(body) {
+    if (hooks.post) return hooks.post(body);
+    return withTimeout(fetch(CFG.CREATE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'omit' })
+      .then(function (r) { if (!r.ok) throw 'http_' + r.status; return r.json(); }));
+  }
+  function getStatus(ref, t) {
+    if (hooks.get) return hooks.get(ref, t);
+    return withTimeout(fetch(CFG.STATUS_URL + '?ref=' + encodeURIComponent(ref) + '&t=' + encodeURIComponent(t), { credentials: 'omit' })
+      .then(function (r) { if (!r.ok) throw 'http_' + r.status; return r.json(); }));
+  }
+  function go(url) { if (hooks.go) return hooks.go(url); location.href = url; }
+
+  /* ---------- смуга ---------- */
+  var ICON_X = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  var ICON_OK = function (c, w) { return '<svg width="' + w + '" height="' + w + '" viewBox="0 0 24 24" fill="none" stroke="' + c + '" stroke-width="2.6" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'; };
+
+  function buildBar() {
+    if (bar) return;
+    bar = document.createElement('div');
+    bar.className = 'rbp-bar'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Оплата замовлення онлайн');
+    bar.innerHTML = '<div class="rbp-in"></div>';
+    document.body.appendChild(bar);
+    bar.addEventListener('click', function (e) { if (e.target.closest('.rbp-go')) openSheet(); });
+  }
+  function renderBar() {
+    buildBar();
+    var box = $('.rbp-in', bar), t = total();
+    if (view === 'checking') {
+      box.innerHTML = '<div class="rbp-wait" role="status"><span class="rbp-spin" aria-hidden="true"></span>Перевіряємо оплату…</div>';
+    } else if (view === 'offer') {
+
+      box.innerHTML =
+        (st.bump ? '<div class="rbp-note" role="status">Сума оновилась: + ' + money(st.bump) + ' за доданий товар</div>' : '') +
+        (st.msg ? '<div class="rbp-note warn" role="status">' + st.msg + '</div>' : '') +
+        '<div class="rbp-row"><div class="rbp-txt"><b>Оплатіть онлайн без комісії</b>Заощадите <em>' + money(fee(t)) + '</em> на комісії Нової пошти</div>' +
+        '<button type="button" class="rbp-go" aria-haspopup="dialog">Оплатити ' + money(t) + '</button></div>' +
+        '<div class="rbp-lgs" aria-hidden="true">' + logoRow() + '</div>';
+    }
+    showBar(view === 'offer' || view === 'checking');
+  }
+  function showBar(on) {
+    if (!bar) return;
+    var cartOpen = document.body.classList.contains('t706__body_cartwinshowed');
+    var vis = on && !cartOpen && !(ov && !ov.hidden);
+    bar.classList.toggle('on', vis);
+    bar.setAttribute('aria-hidden', vis ? 'false' : 'true');
+    html.classList.toggle('rbp-on', vis);
+    if (vis) {
+      requestAnimationFrame(function () { html.style.setProperty('--rbp-h', bar.offsetHeight + 'px'); spacer(bar.offsetHeight); lift(); });
+      if (view === 'offer' && !viewSent) { viewSent = true; push({ event: 'payment_offer_view', amount: total(), fee: fee(total()) }); }
+    } else spacer(0);
+  }
+  function spacer(h) {
+    var s = document.getElementById('rbp-spacer');
+    if (!s) { s = document.createElement('div'); s.id = 'rbp-spacer'; s.setAttribute('aria-hidden', 'true'); document.body.appendChild(s); }
+    s.style.height = h + 'px';
+  }
+  // кнопки чату, кошика тощо, закріплені внизу, піднімаються над смугою
+  function lift() {
+    CFG.LIFT.forEach(function (sel) { try { Array.prototype.forEach.call(document.querySelectorAll(sel), function (el) { el.classList.add('rbp-lift'); }); } catch (e) {} });
+    var vh = window.innerHeight || 0, vw = window.innerWidth || 0;
+    Array.prototype.forEach.call(document.body.children, function (el) {
+      if (el === bar || el === ov || el.classList.contains('rbp-lift')) return;
+      try {
+        var cs = getComputedStyle(el); if (cs.position !== 'fixed' || cs.display === 'none') return;
+        var r = el.getBoundingClientRect();
+        if (r.height > 0 && r.height < vh * 0.4 && r.width < vw * 0.6 && r.bottom > vh - 160) el.classList.add('rbp-lift');
+      } catch (e) {}
+    });
+  }
+
+  /* ---------- шторка ---------- */
+  function buildSheet() {
+    if (ov) return;
+    ov = document.createElement('div'); ov.className = 'rbp-ov'; ov.hidden = true;
+    ov.innerHTML = '<div class="rbp-sh" role="dialog" aria-modal="true" aria-labelledby="rbpH"></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', function (e) {
+      if (e.target === ov || e.target.closest('.rbp-x')) return closeSheet();
+      var m = e.target.closest('.rbp-m'); if (m && !m.disabled) pay(m.getAttribute('data-m'), m);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (!ov || ov.hidden) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeSheet(); }
+      if (e.key === 'Tab') {
+        var f = Array.prototype.filter.call(ov.querySelectorAll('button'), function (b) { return !b.disabled; });
+        if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    });
+  }
+  function renderSheet(err) {
+    var t = total(), q = quick();
+    $('.rbp-sh', ov).innerHTML =
+      '<div class="rbp-grab" aria-hidden="true"></div>' +
+      '<div class="rbp-hd"><div><h2 class="rbp-h" id="rbpH">Оплатити замовлення онлайн</h2>' +
+      '<p class="rbp-p">До сплати <b>' + money(t) + '</b>. Онлайн без комісії Нової пошти — це <span class="rbp-g">' + money(fee(t)) + '</span> на цьому замовленні.</p></div>' +
+      '<button type="button" class="rbp-x" aria-label="Закрити">' + ICON_X + '</button></div>' +
+      tiles() +
+      '<div class="rbp-err" role="alert"' + (err ? '' : ' hidden') + '>' + (err || '') + '</div>' +
+      '<div class="rbp-ok">' + ICON_OK('#0f6e56', 18) + '<span>Це необов’язково. Замовлення вже прийнято — якщо закрити, оплатите при отриманні, як обрали.</span></div>' +
+      '<div class="rbp-ft">Захищена оплата WayForPay</div>';
+  }
+  function openSheet() {
+    if (view !== 'offer') return;
+    buildSheet(); renderSheet(); st.msg = ''; st.bump = 0; save();
+    lastFocus = document.activeElement;
+    ov.hidden = false; html.classList.add('rbp-lock'); showBar(true);
+    var f = $('.rbp-m', ov); if (f) f.focus();
+    push({ event: 'payment_offer_open', amount: total(), method_quick: quick() || 'none' });
+  }
+  function closeSheet() {
+    if (!ov || ov.hidden || busy) return;
+    ov.hidden = true; html.classList.remove('rbp-lock');
+    if (st && st.closed) { view = 'hidden'; }
+    render();
+    var f = (bar && $('.rbp-go', bar)) || lastFocus; if (f && f.focus) f.focus();
+  }
+
+  var UNAVAILABLE = {
+    shipped: 'Замовлення вже передали на відправку, тож оплата буде при отриманні.',
+    ttn_with_cod: 'Замовлення вже готують до відправки, тож оплата буде при отриманні.',
+    cancelled: 'Це замовлення скасовано, оплачувати його не потрібно.'
+  };
+  var UNAV_DEF = 'Онлайн-оплата для цього замовлення недоступна. Оплата — при отриманні, як ви обрали.';
+
+  /* ---------- розміщення на сторінці ---------- */
+  function visible(el) { return !!(el && el.parentNode && (el.offsetParent !== null || el.getClientRects().length)); }
+  // ставить el на своє місце; false — якщо на сторінці немає жодної опори
+  function place(el) {
+    for (var i = 0; i < CFG.AFTER.length; i++) {
+      var ref = $(CFG.AFTER[i]);
+      if (visible(ref)) { if (ref.nextElementSibling !== el) ref.parentNode.insertBefore(el, ref.nextSibling); return true; }
+    }
+    var a = $(CFG.ANCHOR);
+    if (visible(a)) { if (a.previousElementSibling !== el) a.parentNode.insertBefore(el, a); return true; }
+    var root = $(CFG.ROOT);
+    if (root) { if (root.firstElementChild !== el) root.insertBefore(el, root.firstChild); return true; }
+    return false;
+  }
+  var placing = false;
+  function ensurePlaced() {
+    if (placing) return; placing = true;
+    try {
+      if (view === 'paid') { var p = document.getElementById('rbpPaid'); if (!p) renderPaid(); else place(p); }
+      else if (variant === CFG.INLINE && (view === 'offer' || view === 'checking')) { var c = document.getElementById('rbpCard'); if (!c) render(); else place(c); }
+    } finally { setTimeout(function () { placing = false; }, 0); }
+  }
+
+  /* ---------- варіант «блок під заголовком» (inline) ---------- */
+  function removeCard() { var c = document.getElementById('rbpCard'); if (c) c.remove(); }
+  function cardBox() {
+    var c = document.getElementById('rbpCard');
+    if (c) { place(c); return c; }
+    c = document.createElement('div');
+    c.id = 'rbpCard'; c.className = 'rbp-card'; c.setAttribute('role', 'region'); c.setAttribute('aria-label', 'Оплата замовлення онлайн');
+    if (!place(c)) return null;
+    c.addEventListener('click', function (e) { var m = e.target.closest('.rbp-m'); if (m && !m.disabled) pay(m.getAttribute('data-m'), m); });
+    return c;
+  }
+  function renderInline(errMsg) {
+    showBar(false);
+    var c = cardBox();
+    if (!c) return renderBar();                      // на сторінці немає #rbtS2 / #rbt — показуємо смугу
+    if (view === 'checking') { c.innerHTML = '<div class="rbp-wait" role="status"><span class="rbp-spin" aria-hidden="true"></span>Перевіряємо оплату…</div>'; return; }
+    if (st.closed) { c.innerHTML = '<div class="rbp-cs" role="status">' + (UNAVAILABLE[st.closed] || UNAV_DEF) + '</div>'; return; }
+    var t = total();
+    c.innerHTML =
+      (st.bump ? '<div class="rbp-note" role="status">Сума оновилась: + ' + money(st.bump) + ' за доданий товар</div>' : '') +
+      (st.msg ? '<div class="rbp-note warn" role="status">' + st.msg + '</div>' : '') +
+      '<div class="rbp-ct">Оплатити замовлення онлайн</div>' +
+      '<div class="rbp-cs">Без комісії Нової пошти — заощадите <em>' + money(fee(t)) + '</em><br>До сплати <b>' + money(t) + '</b></div>' +
+      tiles() +
+      '<div class="rbp-err" role="alert"' + (errMsg ? '' : ' hidden') + '>' + (errMsg || '') + '</div>' +
+      '<div class="rbp-fine">Це необов’язково — можна оплатити при отриманні, як ви обрали.</div>';
+    if (!viewSent) { viewSent = true; push({ event: 'payment_offer_view', amount: t, fee: fee(t), placement: 'inline' }); }
+  }
+
+  function pay(method, btn) {
+    if (busy) return;
+    busy = true;
+    var t = total(), label = btn.innerHTML, inCard = !!btn.closest('.rbp-card'), box = btn.closest('.rbp-sh, .rbp-card') || ov;
+    var all = function (d) { Array.prototype.forEach.call(box.querySelectorAll('.rbp-m'), function (b) { b.disabled = d; }); };
+    var err = function (msg) { var e = $('.rbp-err', box); if (e) { e.textContent = msg; e.hidden = false; } };
+    all(true);
+    btn.classList.add('busy'); btn.setAttribute('aria-label', 'Відкриваємо оплату');
+    btn.innerHTML = '<span class="rbp-spin" aria-hidden="true"' + (btn.classList.contains('q') ? ' style="border-color:#555;border-top-color:#fff"' : '') + '></span>Відкриваємо оплату…';
+    push({ event: 'payment_offer_click', method: method, amount: t, placement: inCard ? 'inline' : 'sheet' });
+    var unlock = function () { busy = false; all(false); btn.classList.remove('busy'); btn.removeAttribute('aria-label'); btn.innerHTML = label; };
+    post({ token: st.main.token, tokens: tokens(), method: method, amount_shown: t, ab: CFG.TEST_KEY + ':' + variant,
+           return_url: location.origin + location.pathname + '?' + CFG.RETURN_PARAM + '=' + CFG.RETURN_VALUE })
+      .then(function (r) {
+        r = r || {};
+        if (r.status === 'already_paid') { busy = false; return markPaid(+r.amount || t, method); }
+        if (r.status === 'unavailable') {
+          unlock(); st.closed = r.reason || 'unavailable'; save();
+          push({ event: 'payment_offer_fail', method: method, reason: 'unavailable_' + st.closed });
+          if (inCard) return render();
+          all(true);
+          err(UNAVAILABLE[st.closed] || UNAV_DEF);
+          var x = $('.rbp-x', ov); if (x) x.focus();
+          return;
+        }
+        if (!r.ok || !r.url) throw 'bad_response';
+        if (+r.amount > 0 && Math.abs(+r.amount - t) >= 1) {
+          // сума на сервері інша (менеджер змінив замовлення, бонуси тощо) — показуємо нову й просимо натиснути ще раз
+          st.server = { key: chainKey(), amount: Math.round(+r.amount) }; save(); unlock();
+          var note = 'Сума уточнена: ' + money(+r.amount) + '. Натисніть ще раз, щоб оплатити.';
+          if (inCard) renderInline(note); else { renderSheet(note); renderBar(); showBar(true); }
+          push({ event: 'payment_offer_fail', method: method, reason: 'amount_changed' });
+          return;
+        }
+        st.ref = r.ref; st.t = r.t; st.method = method; st.clickTs = now(); save();
+        go(r.url);
+        setTimeout(function () { busy = false; }, 4000);
+      })
+      .catch(function (e) {
+        unlock();
+        err('Не вдалося відкрити оплату. Спробуйте ще раз — або нічого не робіть, тоді оплатите при отриманні.');
+        push({ event: 'payment_offer_fail', method: method, reason: String(e && e.message || e || 'error').slice(0, 60) });
+      });
+  }
+
+  /* ---------- повернення з оплати ---------- */
+  function handleReturn() {
+    var ref = qs('ref') || (st && st.ref), t = qs('t') || (st && st.t);
+    try { var u = new URL(location.href); ['ref', 't', CFG.RETURN_PARAM].forEach(function (k) { u.searchParams.delete(k); }); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (e) {}
+    if (!st || !ref || !t) return render();
+    st.ref = ref; st.t = t; save();
+    view = 'checking'; render(); pollN = 0; poll();
+  }
+  function poll() {
+    clearTimeout(pollTimer);
+    getStatus(st.ref, st.t).then(function (r) {
+      var s = (r && r.status) || '';
+      if (s === 'approved' || s === 'paid') return markPaid(+((r.order || {}).amount) || total(), st.method);
+      if (s === 'declined' || s === 'expired' || s === 'invalid' || s === 'cod') return failBack(s);
+      next();
+    }).catch(next);
+    function next() {
+      if (++pollN >= CFG.POLL_MAX) { st.msg = 'Оплата ще обробляється. Якщо гроші списались, ми це побачимо — платити двічі не потрібно.'; save(); view = 'offer'; push({ event: 'payment_offer_fail', method: st.method || '', reason: 'pending_timeout' }); return render(); }
+      pollTimer = setTimeout(poll, CFG.POLL_MS);
+    }
+  }
+  function failBack(reason) {
+    st.msg = 'Оплата не пройшла. Замовлення лишається з оплатою при отриманні — можна спробувати ще раз.';
+    st.ref = st.t = null; save(); view = 'offer';
+    push({ event: 'payment_offer_fail', method: st.method || '', reason: reason });
+    render();
+  }
+  function markPaid(amount, method) {
+    st.paid = { amount: Math.round(amount), ts: now(), method: method || '' };
+    if (!st.successSent) { st.successSent = true; push({ event: 'payment_offer_success', method: method || '', amount: Math.round(amount) }); }
+    save(); view = 'paid';
+    if (ov && !ov.hidden) { ov.hidden = true; html.classList.remove('rbp-lock'); }
+    render();
+  }
+  function renderPaid() {
+    showBar(false); removeCard();
+    var card = document.getElementById('rbpPaid');
+    if (card) { document.getElementById('rbpPaidSum').textContent = 'Оплачено ' + money(st.paid.amount); place(card); return; }
+    card = document.createElement('div');
+    card.id = 'rbpPaid'; card.className = 'rbp-paid'; card.setAttribute('role', 'status');
+    card.innerHTML = '<i>' + ICON_OK('#fff', 14) + '</i><div><b id="rbpPaidSum">Оплачено ' + money(st.paid.amount) + '</b>' +
+      '<span>У відділенні чи поштоматі просто заберіть посилку — платити там не потрібно.</span>' +
+      '<span class="rbp-later">Додане зараз приїде тією ж посилкою, за нього — оплата при отриманні.</span></div>';
+    if (!place(card)) { card.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:9990;margin:0;box-shadow:0 8px 24px rgba(0,0,0,.15)'; document.body.appendChild(card); setTimeout(function () { card.remove(); }, 9000); }
+  }
+
+  /* ---------- стан ---------- */
+  function render() {
+    if (!st) { view = 'hidden'; showBar(false); removeCard(); return; }
+    if (st.paid) { view = 'paid'; return renderPaid(); }
+    var inline = variant === CFG.INLINE;
+    if (st.closed && !inline && (!ov || ov.hidden)) { view = 'hidden'; showBar(false); return; }
+    if (view === 'checking') return inline ? renderInline() : renderBar();
+    view = (variant === CFG.VARIANT || inline) && total() > 0 ? 'offer' : 'hidden';
+    if (view !== 'offer') { showBar(false); removeCard(); return; }
+    if (inline) renderInline(); else renderBar();
+  }
+
+  function addExtra(o) {
+    // для допродажу «в один клік» у ту саму угоду (майбутній ендпоінт) або для прев'ю
+    if (!st || st.paid || !o || !(+o.amount > 0)) { if (st && st.paid) { st.lateCod = true; save(); } return; }
+    st.extra = st.extra || [];
+    var tok = o.token ? String(o.token) : 'local:' + now();
+    if (st.extra.some(function (x) { return x.token === tok; })) return;
+    st.extra.push({ token: tok, amount: Math.round(+o.amount), ts: now() }); st.bump = Math.round(+o.amount); st.msg = '';
+    save(); render();
+    if (ov && !ov.hidden) renderSheet();
+  }
+
+  function start() {
+    syncChain(); save();
+    var returning = qs(CFG.RETURN_PARAM) === CFG.RETURN_VALUE;
+    if (!st) { if (returning) handleReturn(); return; }
+    if (st.paid) return render();
+    resolve(function (v) {
+      if (!st.ab) {
+        st.ab = v; save();
+        push({ event: 'payment_offer_assign', amount: total() });
+        try { if (typeof window.clarity === 'function') window.clarity('set', 'ab_thanks_pay', v); } catch (e) {}
+      }
+      if (returning) return handleReturn();
+      render();
+      // повернулись кнопкою «Назад» без параметрів: один тихий запит статусу останньої спроби
+      if (st.ref && st.t && st.clickTs && now() - st.clickTs < 30 * 6e4) {
+        getStatus(st.ref, st.t).then(function (r) { var s = (r && r.status) || ''; if (s === 'approved' || s === 'paid') markPaid(+((r.order || {}).amount) || total(), st.method); }).catch(function () {});
+      }
+    });
+  }
+
+  function cancelPending() { busy = false; if (view !== 'offer') return; if (variant === CFG.INLINE) renderInline(); else if (ov && !ov.hidden) renderSheet(); }
+
+  function init() {
+    start();
+    new MutationObserver(function () { if (view === 'offer' || view === 'checking') showBar(true); })
+      .observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    new MutationObserver(function () { if (html.classList.contains('rbp-on')) lift(); })
+      .observe(document.body, { childList: true });
+    window.addEventListener('rb:upsell-added', function (e) { addExtra(e.detail || {}); });
+    // блок допродажу на /thanks перемальовується на кожному кроці — повертаємо наш блок на місце
+    var rootEl = $(CFG.ROOT), raf = 0;
+    if (rootEl) new MutationObserver(function () { if (raf) return; raf = requestAnimationFrame(function () { raf = 0; ensurePlaced(); }); })
+      .observe(rootEl, { childList: true, subtree: true });
+    // повернулись із WayForPay кнопкою «Назад» (сторінка з кешу браузера): кнопки шторки знову активні
+    window.addEventListener('pageshow', function (e) { if (e.persisted) cancelPending(); });
+    window.addEventListener('resize', function () { if (bar && bar.classList.contains('on')) { html.style.setProperty('--rbp-h', bar.offsetHeight + 'px'); spacer(bar.offsetHeight); } });
+  }
+
+  window.rbThanksPay = {
+    config: CFG,
+    state: function () { return { view: view, variant: variant, total: st ? total() : 0, store: st }; },
+    addExtra: addExtra,
+    open: openSheet,
+    cancelPending: cancelPending,
+    reset: function () { ls(CFG.STORE, null); st = null; variant = null; viewSent = false; busy = false; clearTimeout(pollTimer); if (ov) { ov.hidden = true; html.classList.remove('rbp-lock'); } var p = document.getElementById('rbpPaid'); if (p) p.remove(); removeCard(); view = 'hidden'; showBar(false); start(); },
+    returnFromPayment: function (ref, t) { if (!st) return; busy = false; if (ov) { ov.hidden = true; html.classList.remove('rbp-lock'); } st.ref = ref; st.t = t; save(); view = 'checking'; render(); pollN = 0; poll(); }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
+</script>
