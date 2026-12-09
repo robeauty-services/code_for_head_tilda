@@ -18,6 +18,10 @@
 
 ## 2026-12
 
+### 09.12.2026
+
+- **robeauty.me** — Блок T123 «Оплата після оформлення» для /thanks (`tilda_blocks/robeauty-thanks-pay.html`): підключено до бекенду (післяплата = `cash`, мітка групи `thanks_pay:*` в угоді для обох груп, недійсне посилання статусу не крутить 40 с); без прапорця GrowthBook `thanks-pay-offer` — нічого не показує й не мітить ([#PR])
+
 ### 08.12.2026
 
 - **robeauty.me** — Кожне замовлення (основний кошик і допродаж на /thanks, будь-яка оплата) пише `localStorage.rb_order_snapshot` {token, order, payment, amount, ts, parent} і шле знімок кошика з токеном — для блоку «Оплата після оформлення» на /thanks ([#66](https://github.com/robeauty-services/code_for_head_tilda/pull/66)), реліз robeauty-v1.0.41 · вставлено в Тільду 08.12

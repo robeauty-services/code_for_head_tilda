@@ -7,12 +7,16 @@
        • шторка з методами WayForPay: Apple Pay (iPhone) / Google Pay (Android) першою, далі картка і Приват24;
        • сума = замовлення + допродажі, оформлені на /thanks (ланцюжок замовлень за 90 хв); вигода = 20 ₴ + 2 % суми;
        • після повернення з оплати (?pay=rescue&ref=…&t=…) перевіряє статус і показує «Оплачено N ₴» перед #rbtS2.
-     Бекенд (Ігор): CREATE_URL і STATUS_URL нижче — контракт у «ROBEAUTY Thanks Oplata Pislia Oformlennia Hipoteza i TZ Ihor 30-11».
-       Без автоматичної ознаки оплати в Kommo (вебхук WayForPay) і блокування ТТН із післяплатою на оплаченому замовленні НЕ ВМИКАТИ.
+     Бекенд: kommo-service thanksPay (robeauty-api #635, на проді з 08.12) — create / status / tag, форма WayForPay, колбек.
+       Оплачена угода в Kommo стає «Полная оплата» без накладеного платежу, auto-TTN шле її як передоплату.
+     Мітка групи: один раз на замовлення, одразу після призначення групи (обидві групи) — POST TAG_URL, ab_variant угоди
+       дописується через «;», напр. cart_sticky:x;thanks_pay:variant.
+     Знімок замовлення rb_order_snapshot пише код сайту в шапці (code_for_head_tilda, розділ 12, v1.0.41).
      Прапорець GrowthBook «thanks-pay-offer» = 'control' | 'variant' (смуга внизу) | 'inline' (блок під заголовком, перед #rbtS2);
        група питається лише для замовлень із післяплатою.
      Події dataLayer: payment_offer_assign, payment_offer_view, payment_offer_open, payment_offer_click (method),
        payment_offer_success (method), payment_offer_fail (reason). Тег Clarity ab_thanks_pay.
+     Немає прапорця або GrowthBook не відповів за 2,5 с — групи немає: блок нічого не показує і мітку не ставить.
      Вимкнути: Stop у GrowthBook (усі control). Аварійно: CFG.ENABLED=false.
      Ручний перегляд: ?rbpay2=variant | ?rbpay2=inline | ?rbpay2=control | ?rbpay2=reset -->
 <style>
@@ -105,14 +109,14 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     PREVIEW_PARAM: 'rbpay2', GB_TIMEOUT: 2500,
     CREATE_URL: 'https://payment-handler.site/kommo_service/payment-rescue/create',
     STATUS_URL: 'https://payment-handler.site/kommo_service/payment-rescue/status',
+    TAG_URL: 'https://payment-handler.site/kommo_service/payment-rescue/tag',
     RETURN_PARAM: 'pay', RETURN_VALUE: 'rescue',
     STORE: 'rb_thanks_pay',
     FRESH_MIN: 30,                       // знімок замовлення свіжий, як для rb_order_payment
     CHAIN_MIN: 90,                       // допродажі, оформлені за цей час після основного замовлення, додаються до суми
-    // Значення rb_order_snapshot.payment для післяплати НЕ ПЕРЕВІРЕНО (див. ТЗ 30.11, п. 11.1).
-    // CARD_RE — що вважаємо онлайн-оплатою; COD_RE — якщо задати, показуємо лише при збігу (надійніше; задати після тестового замовлення).
+    // rb_order_snapshot.payment = paymentsystem кошика Tilda: післяплата — cash, онлайн — wayforpay (перевірено на замовленнях 08.12).
     CARD_RE: /wayforpay|card|картк|online|онлайн|liqpay|mono|apple|google/i,
-    COD_RE: null,
+    COD_RE: /^cash$/,
     FEE_FIXED: 20, FEE_PCT: 0.02,        // комісія НП за післяплату — звірити з чинним тарифом
     POLL_MS: 2500, POLL_MAX: 16, TIMEOUT_MS: 12000,
     // Де стає блок (варіант inline) і картка «Оплачено». Перевірено на живій /thanks 08.12: блок допродажу — покроковий
@@ -201,7 +205,7 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
   function known(v) { return v === CFG.VARIANT || v === CFG.INLINE || v === CFG.CONTROL; }
   function resolve(cb) {
     var done = false, fin = function (v) { if (done) return; done = true; variant = v; cb(v); };
-    if (!CFG.ENABLED) return fin(CFG.CONTROL);
+    if (!CFG.ENABLED) return fin(null);
     if (hooks.variant) return fin(typeof hooks.variant === 'function' ? hooks.variant() : hooks.variant);
     var p = qs(CFG.PREVIEW_PARAM);
     if (p === 'reset') { ss('rbpay2_preview', null); p = null; }
@@ -209,8 +213,9 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     if (known(p)) return fin(p);
     if (st && st.ab) return fin(st.ab);
     window.growthbook_queue = window.growthbook_queue || [];
-    window.growthbook_queue.push(function (gb) { try { var v = gb.getFeatureValue(CFG.FLAG, CFG.CONTROL); fin(known(v) ? v : CFG.CONTROL); } catch (e) { fin(CFG.CONTROL); } });
-    setTimeout(function () { fin(CFG.CONTROL); }, CFG.GB_TIMEOUT);
+    // прапорця немає / GrowthBook не відповів — без групи: нічого не показуємо, мітку не ставимо (щоб не засмічувати control до старту тесту)
+    window.growthbook_queue.push(function (gb) { try { var v = gb.getFeatureValue(CFG.FLAG, null); fin(known(v) ? v : null); } catch (e) { fin(null); } });
+    setTimeout(function () { fin(null); }, CFG.GB_TIMEOUT);
   }
 
   /* ---------- пристрій ---------- */
@@ -277,7 +282,15 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
   function getStatus(ref, t) {
     if (hooks.get) return hooks.get(ref, t);
     return withTimeout(fetch(CFG.STATUS_URL + '?ref=' + encodeURIComponent(ref) + '&t=' + encodeURIComponent(t), { credentials: 'omit' })
-      .then(function (r) { if (!r.ok) throw 'http_' + r.status; return r.json(); }));
+      .then(function (r) { if (r.status === 401) return { status: 'invalid' }; if (!r.ok) throw 'http_' + r.status; return r.json(); }));
+  }
+  // мітка групи в угоді Kommo; 4xx — повторювати немає сенсу, інше — спробуємо на наступному відкритті сторінки
+  function sendTag(v) {
+    if (!st || st.tagged || hooks.noTag) return;
+    var body = JSON.stringify({ token: st.main.token, ab: CFG.TEST_KEY + ':' + v });
+    var p = hooks.tag ? hooks.tag(JSON.parse(body)) : withTimeout(fetch(CFG.TAG_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body, credentials: 'omit', keepalive: true })
+      .then(function (r) { return r.status; }));
+    Promise.resolve(p).then(function (code) { if (code === undefined || (code >= 200 && code < 500)) { st.tagged = true; save(); } }).catch(function () {});
   }
   function go(url) { if (hooks.go) return hooks.go(url); location.href = url; }
 
@@ -568,11 +581,13 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     if (!st) { if (returning) handleReturn(); return; }
     if (st.paid) return render();
     resolve(function (v) {
+      if (!v) { if (returning) handleReturn(); return; }
       if (!st.ab) {
         st.ab = v; save();
         push({ event: 'payment_offer_assign', amount: total() });
         try { if (typeof window.clarity === 'function') window.clarity('set', 'ab_thanks_pay', v); } catch (e) {}
       }
+      sendTag(st.ab);
       if (returning) return handleReturn();
       render();
       // повернулись кнопкою «Назад» без параметрів: один тихий запит статусу останньої спроби
