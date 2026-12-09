@@ -20,7 +20,7 @@
 
 ### 09.12.2026
 
-- **robeauty.me** — Блок «Оплата після оформлення»: смуга й шторка (варіант variant) — шрифтом сайту, а не системним ([#PR])
+- **robeauty.me** — Блок «Оплата після оформлення»: смуга й шторка (варіант variant) — шрифтом сайту, а не системним ([#71](https://github.com/robeauty-services/code_for_head_tilda/pull/71))
 - **robeauty.me** — Блок T123 «Оплата після оформлення» для /thanks (`tilda_blocks/robeauty-thanks-pay.html`): підключено до бекенду (післяплата = `cash`, мітка групи `thanks_pay:*` в угоді для обох груп, недійсне посилання статусу не крутить 40 с); без прапорця GrowthBook `thanks-pay-offer` — нічого не показує й не мітить ([#69](https://github.com/robeauty-services/code_for_head_tilda/pull/69))
 
 ### 08.12.2026
