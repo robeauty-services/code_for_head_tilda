@@ -225,7 +225,10 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     if (known(CFG.FOR_ALL)) return fin(CFG.FOR_ALL);
     window.growthbook_queue = window.growthbook_queue || [];
     // прапорця немає / GrowthBook не відповів — без групи: нічого не показуємо, мітку не ставимо (щоб не засмічувати control до старту тесту)
-    window.growthbook_queue.push(function (gb) { try { var v = gb.getFeatureValue(CFG.FLAG, null); fin(known(v) ? v : null); } catch (e) { fin(null); } });
+    // GrowthBook може викликати чергу ще до того, як завантажив прапорці (тоді значення null) — перечитуємо, доки не прийде, у межах GB_TIMEOUT
+    window.growthbook_queue.push(function (gb) {
+      (function read() { if (done) return; var v = null; try { v = gb.getFeatureValue(CFG.FLAG, null); } catch (e) {} if (known(v)) fin(v); else setTimeout(read, 150); })();
+    });
     setTimeout(function () { fin(null); }, CFG.GB_TIMEOUT);
   }
 
