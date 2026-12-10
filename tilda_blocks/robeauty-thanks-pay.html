@@ -13,14 +13,15 @@
      Мітка групи: один раз на замовлення, одразу після призначення групи (обидві групи) — POST TAG_URL, ab_variant угоди
        дописується через «;», напр. cart_sticky:x;thanks_pay:variant.
      Знімок замовлення rb_order_snapshot пише код сайту в шапці (code_for_head_tilda, розділ 12, v1.0.41).
-     Прапорець GrowthBook «thanks-pay-offer» = 'control' | 'variant' (смуга внизу) | 'inline' (блок під заголовком, перед #rbtS2);
+     Прапорець GrowthBook «thanks-pay-offer» = 'control' | 'variant' (смуга внизу) | 'inline' (блок під зеленим рядком) | 'below' (блок після кнопки «Додати до замовлення»);
        група питається лише для замовлень із післяплатою.
      Події dataLayer: payment_offer_assign, payment_offer_view, payment_offer_open, payment_offer_click (method),
        payment_offer_success (method), payment_offer_fail (reason). Тег Clarity ab_thanks_pay.
+     09.12.2026: додано групу 'below' (форма після кнопок допродажу) і правило для допродажу з parent (не пропонуємо оплату окремо).
      Немає прапорця або GrowthBook не відповів за 2,5 с — групи немає: блок нічого не показує і мітку не ставить.
+     Одна група для всіх без тесту (після рішення за тестом): CFG.FOR_ALL = 'inline' | 'below' | 'variant'; null — група з GrowthBook.
      Вимкнути: Stop у GrowthBook (усі control). Аварійно: CFG.ENABLED=false.
-     Ручний перегляд: ?rbpay2=variant | ?rbpay2=inline | ?rbpay2=control | ?rbpay2=reset -->
-<style>
+     Ручний перегляд: ?rbpay2=variant | ?rbpay2=inline | ?rbpay2=below | ?rbpay2=control | ?rbpay2=reset --> <style>
 .rbp-bar{position:fixed;left:0;right:0;bottom:0;z-index:9990;box-sizing:border-box;padding:10px 14px calc(12px + env(safe-area-inset-bottom,0px));background:#fff;border-top:1px solid #ececec;box-shadow:0 -8px 20px rgba(0,0,0,.08);font-family:inherit;color:#1a1a1a;transform:translateY(110%);transition:transform .3s cubic-bezier(.2,.8,.2,1)}
 .rbp-bar.on{transform:none}
 .rbp-in{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
@@ -97,15 +98,15 @@ html.rbp-lock,html.rbp-lock body{overflow:hidden}
 html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!important;transition:transform .3s ease}
 @media (max-width:359px){.rbp-go{font-size:13px;padding:0 10px}.rbp-txt b{font-size:13px}}
 @media (prefers-reduced-motion:reduce){.rbp-bar,.rbp-sh,.rbp-lift{transition:none!important;animation:none!important}.rbp-spin{animation-duration:2s}}
-</style>
-<script>
+</style> <script>
 (function () {
   'use strict';
   if (window.rbThanksPay) return;
 
   var CFG = {
     ENABLED: true,                       // аварійний вимикач
-    FLAG: 'thanks-pay-offer', VARIANT: 'variant', INLINE: 'inline', CONTROL: 'control',
+    FOR_ALL: null,                       // група для всіх замовлень із післяплатою; null — питати GrowthBook
+    FLAG: 'thanks-pay-offer', VARIANT: 'variant', INLINE: 'inline', BELOW: 'below', CONTROL: 'control',
     TEST_KEY: 'thanks_pay',              // мітка в ab_variant для Ігоря: thanks_pay:variant
     PREVIEW_PARAM: 'rbpay2', GB_TIMEOUT: 2500,
     CREATE_URL: 'https://payment-handler.site/kommo_service/payment-rescue/create',
@@ -125,6 +126,9 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     // (.rbtb-ok) → на фінальному екрані після «№» (.rbtb-fin-n) → перед видимою #rbtS2 (старий вигляд) → на початку #rbt.
     // #rbtB перемальовується на кожному кроці, тож блок повертається на місце сам (MutationObserver).
     AFTER: ['#rbtB .rbtb-ok', '#rbtB .rbtb-fin-n'], ANCHOR: '#rbtS2', ROOT: '#rbt',
+    // група 'below' (09.12): форма стоїть після кнопок допродажу («Додати до замовлення» / «Ні, дякую»); на фінальному екрані — після «№».
+    // Картка «Оплачено» в усіх групах стає вгорі (AFTER).
+    AFTER_BELOW: ['#rbtB .rbtb-no', '#rbtB .rbtb-btn', '#rbtB .rbtb-fin-n'],
     LIFT: ['.t706__carticon', '.t-chatbot', '.t898', '#bingc-phone-button', '.b24-widget-button-wrapper', 'jdiv', '#helpcrunch-container'],
     // Логотип Приват24. Зараз — мініатюра з пошуку Google (може змінитись або зникнути):
     // завантажити офіційний файл у Tilda і підставити його посилання. Не завантажився — пишемо «Приват24» текстом.
@@ -183,7 +187,7 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     var amt = (p && +p.to_pay > 0 && now() - ms(p.savedAt) < CFG.FRESH_MIN * 6e4) ? +p.to_pay : +s.amount || 0;
     var pay = String(s.payment || '');
     var cod = !!pay && !s.payRef && !CFG.CARD_RE.test(pay) && (!CFG.COD_RE || CFG.COD_RE.test(pay));
-    return { token: String(s.token), ts: ts, amount: Math.round(amt), cod: cod };
+    return { token: String(s.token), ts: ts, amount: Math.round(amt), cod: cod, parent: s.parent ? String(s.parent) : '', order: s.order ? String(s.order) : '' };
   }
   function syncChain() {
     st = json(ls(CFG.STORE));
@@ -198,12 +202,17 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
       else if (o.cod && st.paid) st.lateCod = true;
       return;
     }
-    st = o.cod && o.amount > 0 ? { main: { token: o.token, ts: o.ts, amount: o.amount }, extra: [] } : null;
-    if (st) { st.orderId = ''; st.orderId = orderId(); }
+    // знімок із parent — це допродаж із /thanks. Якщо ланцюжка немає (основне замовлення оплачене карткою або знімок застарів),
+    // окремо оплатити допродаж не пропонуємо і в тест його не беремо.
+    st = o.cod && o.amount > 0 && !o.parent ? { main: { token: o.token, ts: o.ts, amount: o.amount }, extra: [] } : null;
+    if (st) { st.orderId = ''; st.orderId = o.order || orderId(); }
   }
 
   /* ---------- група тесту ---------- */
-  function known(v) { return v === CFG.VARIANT || v === CFG.INLINE || v === CFG.CONTROL; }
+  function known(v) { return v === CFG.VARIANT || v === CFG.INLINE || v === CFG.BELOW || v === CFG.CONTROL; }
+  function isInline() { return variant === CFG.INLINE || variant === CFG.BELOW; }
+  // смуга і шторка висять у body, де шрифту сайту немає — беремо шрифт блоку подяки
+  function siteFont(el) { try { var f = getComputedStyle($(CFG.ROOT) || $('.t-records') || document.body).fontFamily; if (f) el.style.fontFamily = f; } catch (e) {} }
   function resolve(cb) {
     var done = false, fin = function (v) { if (done) return; done = true; variant = v; cb(v); };
     if (!CFG.ENABLED) return fin(null);
@@ -213,6 +222,7 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     else if (known(p)) ss('rbpay2_preview', p); else p = ss('rbpay2_preview');
     if (known(p)) return fin(p);
     if (st && st.ab) return fin(st.ab);
+    if (known(CFG.FOR_ALL)) return fin(CFG.FOR_ALL);
     window.growthbook_queue = window.growthbook_queue || [];
     // прапорця немає / GrowthBook не відповів — без групи: нічого не показуємо, мітку не ставимо (щоб не засмічувати control до старту тесту)
     window.growthbook_queue.push(function (gb) { try { var v = gb.getFeatureValue(CFG.FLAG, null); fin(known(v) ? v : null); } catch (e) { fin(null); } });
@@ -299,8 +309,6 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
   var ICON_X = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
   var ICON_OK = function (c, w) { return '<svg width="' + w + '" height="' + w + '" viewBox="0 0 24 24" fill="none" stroke="' + c + '" stroke-width="2.6" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'; };
 
-  // смуга і шторка висять у body, де шрифту сайту немає — беремо шрифт блоку подяки
-  function siteFont(el) { try { var f = getComputedStyle($(CFG.ROOT) || $('.t-records') || document.body).fontFamily; if (f) el.style.fontFamily = f; } catch (e) {} }
   function buildBar() {
     if (bar) return;
     bar = document.createElement('div');
@@ -416,8 +424,9 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
   function visible(el) { return !!(el && el.parentNode && (el.offsetParent !== null || el.getClientRects().length)); }
   // ставить el на своє місце; false — якщо на сторінці немає жодної опори
   function place(el) {
-    for (var i = 0; i < CFG.AFTER.length; i++) {
-      var ref = $(CFG.AFTER[i]);
+    var after = variant === CFG.BELOW && el.id !== 'rbpPaid' ? CFG.AFTER_BELOW : CFG.AFTER;
+    for (var i = 0; i < after.length; i++) {
+      var ref = $(after[i]);
       if (visible(ref)) { if (ref.nextElementSibling !== el) ref.parentNode.insertBefore(el, ref.nextSibling); return true; }
     }
     var a = $(CFG.ANCHOR);
@@ -431,7 +440,7 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     if (placing) return; placing = true;
     try {
       if (view === 'paid') { var p = document.getElementById('rbpPaid'); if (!p) renderPaid(); else place(p); }
-      else if (variant === CFG.INLINE && (view === 'offer' || view === 'checking')) { var c = document.getElementById('rbpCard'); if (!c) render(); else place(c); }
+      else if (isInline() && (view === 'offer' || view === 'checking')) { var c = document.getElementById('rbpCard'); if (!c) render(); else place(c); }
     } finally { setTimeout(function () { placing = false; }, 0); }
   }
 
@@ -461,7 +470,7 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
       tiles() +
       '<div class="rbp-err" role="alert"' + (errMsg ? '' : ' hidden') + '>' + (errMsg || '') + '</div>' +
       '<div class="rbp-fine">Це необов’язково — можна оплатити при отриманні, як ви обрали.</div>';
-    if (!viewSent) { viewSent = true; push({ event: 'payment_offer_view', amount: t, fee: fee(t), placement: 'inline' }); }
+    if (!viewSent) { viewSent = true; push({ event: 'payment_offer_view', amount: t, fee: fee(t), placement: variant === CFG.BELOW ? 'below' : 'inline' }); }
   }
 
   function pay(method, btn) {
@@ -473,7 +482,7 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     all(true);
     btn.classList.add('busy'); btn.setAttribute('aria-label', 'Відкриваємо оплату');
     btn.innerHTML = '<span class="rbp-spin" aria-hidden="true"' + (btn.classList.contains('q') ? ' style="border-color:#555;border-top-color:#fff"' : '') + '></span>Відкриваємо оплату…';
-    push({ event: 'payment_offer_click', method: method, amount: t, placement: inCard ? 'inline' : 'sheet' });
+    push({ event: 'payment_offer_click', method: method, amount: t, placement: inCard ? (variant === CFG.BELOW ? 'below' : 'inline') : 'sheet' });
     var unlock = function () { busy = false; all(false); btn.classList.remove('busy'); btn.removeAttribute('aria-label'); btn.innerHTML = label; };
     post({ token: st.main.token, tokens: tokens(), method: method, amount_shown: t, ab: CFG.TEST_KEY + ':' + variant,
            return_url: location.origin + location.pathname + '?' + CFG.RETURN_PARAM + '=' + CFG.RETURN_VALUE })
@@ -559,7 +568,7 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
   function render() {
     if (!st) { view = 'hidden'; showBar(false); removeCard(); return; }
     if (st.paid) { view = 'paid'; return renderPaid(); }
-    var inline = variant === CFG.INLINE;
+    var inline = isInline();
     if (st.closed && !inline && (!ov || ov.hidden)) { view = 'hidden'; showBar(false); return; }
     if (view === 'checking') return inline ? renderInline() : renderBar();
     view = (variant === CFG.VARIANT || inline) && total() > 0 ? 'offer' : 'hidden';
@@ -600,7 +609,7 @@ html.rbp-on .rbp-lift{transform:translateY(calc(-1 * var(--rbp-h,0px)))!importan
     });
   }
 
-  function cancelPending() { busy = false; if (view !== 'offer') return; if (variant === CFG.INLINE) renderInline(); else if (ov && !ov.hidden) renderSheet(); }
+  function cancelPending() { busy = false; if (view !== 'offer') return; if (isInline()) renderInline(); else if (ov && !ov.hidden) renderSheet(); }
 
   function init() {
     start();
