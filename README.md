@@ -133,11 +133,13 @@
 через `map_content_ids` міняється на номер групи товару в каталозі Meta MANERA
 (`984136947662413`). SKU буває з великими літерами (`KU-0003397` — 30 мл).
 
-- Новий товар на сайті — додати його SKU у `map_content_ids` тут, у
-  `src/utils/tildaMapper.util.js` репо `manera-analytics` (серверна копія
-  Purchase наложки і Purchase онлайн-оплати за вебхуком беруть номер звідти) і
-  в `getContentIds` TikTok-блоку у футері Тільди. Інакше подія піде без номера
-  товару.
+- Новий товар на сайті — завести його в каталозі Meta з `retailer_id` = SKU
+  сайту (так заведено All Eyes on Me: `KU-0003710`, `KU-0003482`). SKU без
+  запису в `map_content_ids` іде як є в усіх подіях: ViewContent, AddToCart,
+  InitiateCheckout, Purchase — і в браузері, і в серверній копії
+  (`src/utils/tildaMapper.util.js` у `manera-analytics`). Словник потрібен лише
+  старим ароматам. Виняток — TikTok-блок у футері Тільди (`getContentIds`): там
+  SKU без запису губиться.
 - Значення — той самий номер, що `item_group_id` товару в каталозі.
 
 ## Що лишається інлайном у `<head>` і чому

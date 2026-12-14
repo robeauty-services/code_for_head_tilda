@@ -18,6 +18,10 @@
 
 ## 2026-12
 
+### 14.12.2026
+
+- **maneraparfum.com** — AddToCart: SKU без запису в словнику (All Eyes on Me — KU-0003710, KU-0003482) іде в Meta як є, а не з порожнім `content_ids`; новий аромат досить завести в каталозі Meta з `retailer_id` = SKU сайту ([#74](https://github.com/robeauty-services/code_for_head_tilda/pull/74)), реліз manera-v1.0.4
+
 ### 10.12.2026
 
 - **robeauty.me** — Блок «Оплата після оформлення»: група з GrowthBook більше не губиться — GrowthBook викликав блок ще до завантаження прапорців, і ~2/3 замовлень лишались без групи (без пропозиції й мітки); тепер блок чекає прапорець до 2,5 с ([#73](https://github.com/robeauty-services/code_for_head_tilda/pull/73))

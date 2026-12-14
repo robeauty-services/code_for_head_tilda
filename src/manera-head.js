@@ -472,7 +472,7 @@
         content_id = /^\d+$/.test(rawId)
           ? rawId
           : match
-            ? map_content_ids[match[1]] || null
+            ? map_content_ids[match[1]] || match[1]
             : null;
       }
 
