@@ -123,6 +123,8 @@ const submitCartForm = (paymentSystem) => {
 
   return {
     requests,
+    pixel,
+    fbq: ctx.fbq,
     pixelPurchases: pixel.filter((c) => c[0] === "track" && c[1] === "Purchase"),
     storage,
   };
@@ -180,5 +182,20 @@ for (const [label, paymentSystem] of [
 
     assert.ok(!storage.has("rb_meta_pending"));
     assert.ok(!storage.has("fb_capi_initial_checkout"));
+  });
+}
+
+for (const [label, name, id] of [
+  ["SKU from the dictionary -> group id", "Stay On My Skin · 30 мл [sku:KU-0003399]", "233787853324"],
+  ["SKU without an entry (All Eyes on Me) -> raw SKU", "All Eyes on Me · 30 мл [sku:KU-0003710]", "KU-0003710"],
+]) {
+  test(`AddToCart: ${label}`, () => {
+    const { requests, pixel, fbq } = submitCartForm("wayforpay");
+    fbq("track", "AddToCart", { content_ids: [name], value: 1590 });
+
+    const atc = pixel.find((c) => c[0] === "track" && c[1] === "AddToCart");
+    assert.deepEqual([...atc[2].content_ids], [id]);
+    const server = requests.find((r) => r.endpoint === "add_to_cart");
+    assert.deepEqual(server.body.custom_data.content_ids, [id]);
   });
 }
