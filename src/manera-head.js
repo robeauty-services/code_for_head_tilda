@@ -12,33 +12,42 @@
 /* Tilda puts the ad label (utm_*) into an order only from the address of the
    page the order is sent from, or from its TILDAUTM cookie. maneraparfum.com
    runs Tilda statistics in the cookie-less mode (the footer sets
-   window.tildastatcookie = 'no'), so Tilda never writes TILDAUTM: the label
-   lives only in the address of the ad's landing page. It is gone as soon as
-   the visitor follows a link inside the site (aroma page -> reviews -> back to
-   the aroma page) or comes back later in a new tab, and the order reaches
-   Kommo unlabelled. Measured on Manera orders 01-16.12.2026 — knowledge repo
-   ops/manera-metki-1612/README.md.
+   window.tildastatcookie = 'no'), so Tilda (all but never) writes TILDAUTM:
+   the label lives only in the address of the ad's landing page. It is gone as
+   soon as the visitor follows a link inside the site (aroma page -> reviews ->
+   back to the aroma page) or comes back later in a new tab, and the order
+   reaches Kommo unlabelled. Measured on Manera orders 01-16.12.2026 —
+   knowledge repo ops/manera-metki-1612/README.md.
 
-   Runs first in the bundle, before the pixel and GA4 read the address:
-   1) a page whose address carries utm_*: writes TILDAUTM itself, in Tilda's
-      own format (the utm_* pairs of the address joined by |||, percent-encoded
-      once more), keeping their case, for 7 days (Meta's click window); and
-      remembers this tab's utm_* and fbclid in sessionStorage;
-   2) a page of the same tab whose address has no utm_*: puts the remembered
-      pairs back into the address (history.replaceState), so the order form
-      sends them as on the landing page and a link opened in another browser
-      (Instagram's "open in browser") keeps them.
-   Never in a new tab or session — GA4 would credit that new session to the ad
-   — and never on the thank-you pages. A page with its own fbclid but no utm_*
-   is a new Meta click without a label (a link in bio): the tab's label is
-   dropped there. tildastatcookie is preset to 'no' — what the project setting
-   makes the footer set anyway — so Tilda's form script cannot race in with its
-   own lowercased 30-day copy of the cookie. */
+   Runs first in the bundle, before the pixel reads the address:
+   1) a landing — the address carries utm_* and no mn_utm_back marker: writes
+      TILDAUTM itself, in Tilda's own format (the utm_* pairs of the address
+      joined by |||, percent-encoded once more), keeping their case, for 7 days
+      (Meta's click window), and remembers this tab's utm_* and fbclid in
+      sessionStorage;
+   2) a later page of the same tab without utm_* in the address: puts the
+      tab's label back into the address with history.replaceState, marked
+      mn_utm_back=1, so the order form sends it as on the landing page and a
+      link opened in another browser ("open in browser" in Instagram) keeps it.
+      Only while TILDAUTM still holds this very label: a newer ad landing in
+      another tab, or a Meta click without a label, wins. fbclid goes back too,
+      but only if the _fbc cookie is not a different click — the pixel would
+      otherwise stamp the old click as new.
+   Never in a new tab or session (GA4 would credit that new session to the ad),
+   never on the thank-you pages and never on the review forms (/review, /rate
+   keep the address in their own table). A page with its own fbclid but no
+   utm_* is a Meta click without a label (a link in the profile): the label is
+   dropped there, cookie and tab alike. tildastatcookie is preset to 'no' —
+   what the project setting makes the footer set anyway — so Tilda's form
+   script cannot race in with its own lowercased 30-day copy of the cookie.
+   An order whose REFERER carries mn_utm_back=1 got its label back from this
+   section; a label with no utm_ in REFERER came from the cookie. */
 (function keepAdUtm() {
   var COOKIE = "TILDAUTM";
   var STORE = "mn_utm";
+  var MARK = "mn_utm_back=1";
   var DAYS = 7;
-  var SKIP_PATH = /^\/(thanks|thanks-card)(\/|$)/;
+  var SKIP_PATH = /^\/(thanks|thanks-card|review|rate)(\/|$)/;
 
   function splitUrl(href) {
     var s = String(href || "");
@@ -58,20 +67,33 @@
   function adParams(query) {
     var utm = [];
     var fbclid = "";
+    var back = false;
     var parts = String(query || "").split("&");
     for (var i = 0; i < parts.length; i++) {
       var part = parts[i].replace(/^amp;/i, "");
+      if (part === MARK) back = true;
       var eq = part.indexOf("=");
       if (eq < 1 || eq === part.length - 1) continue;
       var key = part.slice(0, eq);
       if (/^utm_/i.test(key)) utm.push(part);
       else if (key.toLowerCase() === "fbclid") fbclid = "fbclid" + part.slice(eq);
     }
-    return { utm: utm, fbclid: fbclid };
+    return { utm: utm, fbclid: fbclid, back: back };
   }
 
   function cookieValue(utm) {
     return encodeURIComponent(utm.join("|||") + "|||");
+  }
+
+  function readCookie(name) {
+    var m = new RegExp("(?:^|;\\s*)" + name + "=([^;]*)").exec(document.cookie || "");
+    return m ? m[1] : "";
+  }
+
+  /* fbclid of the newest Meta click the pixel keeps: _fbc = fb.1.<ms>.<fbclid> */
+  function fbcClid() {
+    var bits = readCookie("_fbc").split(".");
+    return bits.length >= 4 ? bits.slice(3).join(".") : "";
   }
 
   function withParams(href, pairs) {
@@ -83,15 +105,25 @@
   function read() {
     try {
       var s = JSON.parse(window.sessionStorage.getItem(STORE) || "null");
-      if (s && s.p && s.p.length && Date.now() - s.t < DAYS * 864e5) return s.p;
+      if (s && s.u && s.u.length && Date.now() - s.t < DAYS * 864e5) return s;
     } catch (e) {}
     return null;
+  }
+
+  function drop() {
+    document.cookie = COOKIE + "=; path=/; max-age=0; SameSite=Lax";
+    try {
+      window.sessionStorage.removeItem(STORE);
+    } catch (e) {}
   }
 
   function run() {
     if (window.tildastatcookie === undefined) window.tildastatcookie = "no";
     var loc = window.location;
     var found = adParams(splitUrl(loc.href).query);
+    // The marker in a tab that remembers its label: a page we restored. In a
+    // fresh browser (the address opened elsewhere) it is a landing as any other.
+    if (found.back && read()) return;
     if (found.utm.length) {
       document.cookie =
         COOKIE + "=" + cookieValue(found.utm) +
@@ -99,23 +131,22 @@
       try {
         window.sessionStorage.setItem(
           STORE,
-          JSON.stringify({
-            p: found.fbclid ? found.utm.concat([found.fbclid]) : found.utm,
-            t: Date.now(),
-          }),
+          JSON.stringify({ u: found.utm, f: found.fbclid, t: Date.now() }),
         );
       } catch (e) {}
       return;
     }
-    if (found.fbclid) {
-      try {
-        window.sessionStorage.removeItem(STORE);
-      } catch (e) {}
-      return;
-    }
+    if (found.fbclid) return drop();
     if (SKIP_PATH.test(loc.pathname || "")) return;
-    var pairs = read();
-    if (!pairs || !window.history || !window.history.replaceState) return;
+    var tab = read();
+    if (!tab || readCookie(COOKIE) !== cookieValue(tab.u)) return;
+    if (!window.history || !window.history.replaceState) return;
+    var pairs = tab.u.slice();
+    if (tab.f) {
+      var clid = fbcClid();
+      if (!clid || clid === tab.f.slice("fbclid=".length)) pairs.push(tab.f);
+    }
+    pairs.push(MARK);
     window.history.replaceState(window.history.state, "", withParams(loc.href, pairs));
   }
 
