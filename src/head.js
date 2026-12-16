@@ -4704,6 +4704,15 @@ document.addEventListener("DOMContentLoaded", function () {
    delivery method and the total. The phone, the email and the `ma_*` fields
    are never read — the form is asked for named fields, never iterated.
 
+   The promo code and the total come only from the live objects
+   (`window.tcart`, `tildaForm.tildapayment`), never from the cart copy in
+   localStorage: that copy has no promo code and its `amount` is the sum
+   before the discount — Tilda keeps the code in the live cart only. Reading
+   the copy sent 2078 instead of 78 for a 2000 ₴ gift certificate, with no
+   promo code (48 orders in 14 days, found 16.12.2026). The top-level
+   `amount` is the goods before the promo code: `prodamount` of whichever
+   cart is read, `amount` only when there is no `prodamount`.
+
    The one thing it writes is `localStorage.rb_pay_link`: the token of the
    /payment-result link for this order, which also goes to the server as `t`.
    A customer who comes back from a failed payment lands on /payment-result
@@ -4770,7 +4779,8 @@ document.addEventListener("DOMContentLoaded", function () {
       // The A/B group of section 16; absent outside the test.
       ["ab_variant", "ab_variant"],
     ];
-    // The rest of `details`, taken from the cart object.
+    // The rest of `details`: the delivery from the cart object, the promo
+    // code and the total from the live cart (readLiveCartFields).
     var CART_DETAIL_KEYS = ["promocode", "delivery", "total"];
 
     function debug(msg, data) {
@@ -4999,7 +5009,10 @@ document.addEventListener("DOMContentLoaded", function () {
     /* Tilda clears `tcart` around the success callback, so localStorage is
        read first and the live object is the fallback. An empty cart is still
        worth sending — the UTM tags are the other half of the note — but a
-       previous order is never substituted for it, as section 5 does. */
+       previous order is never substituted for it, as section 5 does.
+       The copy knows the lines but not the promo code, and its `amount` is
+       before the discount: only the products and the delivery are taken
+       from what this returns (see readLiveCartFields). */
     function readCart() {
       var stored = null;
       try {
@@ -5054,15 +5067,62 @@ document.addEventListener("DOMContentLoaded", function () {
       return fields;
     }
 
+    /* The form fields and the delivery. The promo code and the total of
+       `cart` are left out on purpose: `cart` may be the localStorage copy,
+       which has no promo code and the sum before it (readLiveCartFields). */
     function readDetails(form, cart) {
       var fields = readFormFields(form);
       var cartFields = readCartFields(cart);
-      for (var key in cartFields) {
-        if (Object.prototype.hasOwnProperty.call(cartFields, key)) {
-          fields[key] = cartFields[key];
-        }
-      }
+      if (cartFields.delivery) fields.delivery = cartFields.delivery;
       return fields;
+    }
+
+    /* Tilda's final sum to pay — what WayForPay gets — or 0 without one. */
+    function paymentTotal(tildaPayment) {
+      if (!tildaPayment) return 0;
+      var total = Number(tildaPayment.amount);
+      if (isFinite(total) && total > 0) return total;
+      return 0;
+    }
+
+    /* The promo code and the total from the live objects only. Tilda keeps
+       the promo code in `window.tcart` and nowhere in localStorage (and
+       `t_cart__applyPageSettings` empties it on every cart init), and
+       `tcart.amount` is the sum after it. `tildaPayment` is the payment Tilda
+       has built for this order; pass null while it is not built yet. */
+    function readLiveCartFields(tildaPayment) {
+      var fields = {};
+      var live = window.tcart;
+
+      var code = "";
+      if (live && live.promocode && typeof live.promocode === "object") {
+        code = cut(live.promocode.promocode);
+      }
+      if (!code && tildaPayment && typeof tildaPayment.promocode === "string") {
+        code = cut(tildaPayment.promocode);
+      }
+      // Section 10's `BONUS-<ref>` is not a code the customer entered.
+      if (code && !/^BONUS-/i.test(code)) fields.promocode = code;
+
+      var total = paymentTotal(tildaPayment);
+      if (!total && live) {
+        var liveAmount = Number(live.amount);
+        if (isFinite(liveAmount) && liveAmount > 0) total = liveAmount;
+      }
+      if (total) fields.total = total;
+
+      return fields;
+    }
+
+    /* The goods before the promo code. The live cart's `amount` is already
+       after it, so `prodamount` comes first; it has no delivery in it. */
+    function subtotalOf(cart) {
+      if (!cart) return 0;
+      var sub = Number(cart.prodamount);
+      if (isFinite(sub) && sub > 0) return sub;
+      var amount = Number(cart.amount);
+      if (isFinite(amount) && amount > 0) return amount;
+      return 0;
     }
 
     function pickDetail(details, key, live, saved) {
@@ -5247,14 +5307,21 @@ document.addEventListener("DOMContentLoaded", function () {
 
     /* Tilda can empty `tcart` and the form fields by the time it calls back,
        so the same whitelist is also read while the order is still being sent.
-       Passive on purpose: it reads, stores and lets the submit go on. */
+       Passive on purpose: it reads, stores and lets the submit go on.
+       The live cart is still whole here, so this is where the promo code and
+       the total are read. `tildapayment` is not: in the capture phase Tilda
+       has not built it yet, and what is there may be a previous attempt's. */
     var savedDetails = null;
 
     function onSubmitCapture(e) {
       try {
         var form = e && e.target;
         if (!form || form.id !== MAIN_CART_FORM_ID) return;
-        savedDetails = readDetails(form, readCart());
+        var saved = readDetails(form, readCart());
+        var live = readLiveCartFields(null);
+        if (live.promocode) saved.promocode = live.promocode;
+        if (live.total) saved.total = live.total;
+        savedDetails = saved;
       } catch (err) {
         debug("submit read failed", err);
       }
@@ -5337,15 +5404,27 @@ document.addEventListener("DOMContentLoaded", function () {
         var cart = readCart();
         var payload = { order_no: orderNo };
         if (payToken) payload.t = payToken;
-        var amount = Number(cart && cart.amount);
-        if (isFinite(amount) && amount > 0) payload.amount = amount;
+        var amount = subtotalOf(cart);
+        if (amount) payload.amount = amount;
         payload.products = collectProducts(cart);
         payload.utm = collectUtm(
           readCookie("TILDAUTM"),
           readCookie("utm_source"),
           window.location.search,
         );
+        // `readDetails` has no promo code or total, so these two come from
+        // the submit-time read; Tilda may have emptied `tcart` by now.
         var details = collectDetails(readDetails(form, cart), savedDetails);
+        var tildaPayment = tildaForm && tildaForm.tildapayment;
+        var liveNow = readLiveCartFields(tildaPayment);
+        if (!details.promocode && liveNow.promocode) {
+          details.promocode = liveNow.promocode;
+        }
+        // Tilda's built payment is the sum WayForPay gets, after the promo
+        // code and section 10's bonuses, so it beats the submit-time cart.
+        var paid = paymentTotal(tildaPayment);
+        if (paid) details.total = paid;
+        else if (!details.total && liveNow.total) details.total = liveNow.total;
         if (hasAnyKey(details)) payload.details = details;
         // A URL outgrows a text field, but is still bounded.
         payload.page_url = String(window.location.href).slice(0, 500);
@@ -5384,6 +5463,8 @@ document.addEventListener("DOMContentLoaded", function () {
       collectProducts: collectProducts,
       readFormFields: readFormFields,
       readCartFields: readCartFields,
+      readLiveCartFields: readLiveCartFields,
+      subtotalOf: subtotalOf,
       collectDetails: collectDetails,
       payLinkFor: payLinkFor,
       buildBody: buildBody,
