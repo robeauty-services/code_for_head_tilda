@@ -77,6 +77,7 @@ const load = (opts = {}) => {
     crypto: "crypto" in opts ? opts.crypto : countingCrypto,
     dataLayer: opts.dataLayer,
     tildaForm: opts.tildaForm,
+    tcart: opts.tcart,
   };
   const rows = (opts.cartRows ?? []).map((row, i) => ({
     getAttribute: (name) =>
@@ -105,7 +106,7 @@ const load = (opts = {}) => {
     return { catch: () => {} };
   };
   vm.runInNewContext(block, { window, document, localStorage, sessionStorage, fetch, console, JSON, Math, Number, RegExp, String, Date, Uint8Array, isFinite, parseInt, decodeURIComponent, FormData: FakeFormData });
-  return { api: window.__rbCartSnapshot, store, handlers, sent };
+  return { api: window.__rbCartSnapshot, store, handlers, sent, window };
 };
 
 const api = load().api;
@@ -624,4 +625,126 @@ test("order snapshot: other forms are ignored", () => {
   r.handlers["tildaform:aftersuccess"]({ target: cartForm("cash", "form123") });
   assert.equal("rb_order_snapshot" in r.store, false);
   assert.equal(r.sent.length, 0);
+});
+
+/* ---------- promo code and total: live objects only (16.12.2026) ----------
+   Order 1185578644: goods 2078, a 2000 ₴ certificate, 78 to pay. The cart
+   copy in localStorage has no promo code and the sum before it; the snapshot
+   sent total 2078 and no promo code. */
+
+const certLine = { name: "Набір [sku:A]", price: 2078, quantity: 1 };
+// The localStorage copy: the lines, but no promo code and the sum before it.
+const storedCopy = (extra) => JSON.stringify(Object.assign({ amount: 2078, products: [certLine] }, extra));
+const liveCert = () => ({
+  amount: 78,
+  prodamount: 2078,
+  promocode: { promocode: "CERT2000", discountsum: 2000 },
+  products: [certLine],
+});
+
+// The real order of events: submit (capture), then Tilda's success.
+const placeOrder = (r, beforeSuccess) => {
+  r.handlers.submit({ target: cartForm() });
+  if (beforeSuccess) beforeSuccess(r.window);
+  r.handlers["tildaform:aftersuccess"]({ target: cartForm() });
+  assert.equal(r.sent.length, 1);
+  return JSON.parse(r.sent[0].init.body);
+};
+
+test("promo code: the certificate and the sum after it come from the live cart", () => {
+  const r = load({
+    dataLayer: purchase("T202612-1185578644"),
+    store: { tcart: storedCopy() },
+    tcart: liveCert(),
+  });
+  const body = placeOrder(r);
+  assert.equal(body.details.promocode, "CERT2000");
+  assert.equal(body.details.total, 78);
+  assert.equal(body.amount, 2078, "amount stays the goods before the code");
+});
+
+test("promo code: Tilda's built payment gives the total", () => {
+  const r = load({
+    dataLayer: purchase("T202612-1185578644"),
+    store: { tcart: storedCopy() },
+    tcart: liveCert(),
+    tildaForm: { tildapayment: { amount: "98", promocode: "CERT2000" } },
+  });
+  const body = placeOrder(r);
+  assert.equal(body.details.total, 98);
+  assert.equal(body.details.promocode, "CERT2000");
+});
+
+test("promo code: an emptied live cart on success keeps the submit values", () => {
+  const r = load({
+    dataLayer: purchase("T202612-1185578644"),
+    store: { tcart: storedCopy() },
+    tcart: liveCert(),
+  });
+  const body = placeOrder(r, (window) => {
+    window.tcart = { amount: 0, products: [], promocode: "" };
+  });
+  assert.equal(body.details.promocode, "CERT2000");
+  assert.equal(body.details.total, 78);
+  assert.equal(body.amount, 2078);
+});
+
+test("promo code: section 10's BONUS- code is still not a promo code", () => {
+  const r = load({
+    dataLayer: purchase("T202612-1185578644"),
+    store: { tcart: storedCopy() },
+    tcart: Object.assign(liveCert(), {
+      amount: 1978,
+      promocode: { promocode: "BONUS-ABCDEF123456", discountsum: 100 },
+    }),
+    tildaForm: { tildapayment: { amount: 1978, promocode: "BONUS-ABCDEF123456" } },
+  });
+  const body = placeOrder(r);
+  assert.equal("promocode" in body.details, false);
+  assert.equal(body.details.total, 1978);
+});
+
+test("promo code: none — the same as before, and the copy never supplies one", () => {
+  const r = load({
+    dataLayer: purchase("T202612-1185578644"),
+    // Whatever the copy says about a code or a total, it is not read.
+    store: { tcart: storedCopy({ amount: 1540, promocode: { promocode: "OLD" } }) },
+    tcart: { amount: 1540, prodamount: 1540, products: [certLine] },
+  });
+  const body = placeOrder(r);
+  assert.equal("promocode" in body.details, false);
+  assert.equal(body.details.total, 1540);
+  assert.equal(body.details.name, "Іван");
+  assert.equal(body.amount, 1540);
+});
+
+test("amount: a copy without lines falls back to the live cart's goods, not its total", () => {
+  const r = load({
+    dataLayer: purchase("T202612-1185578644"),
+    store: { tcart: JSON.stringify({ amount: 0, products: [] }) },
+    tcart: liveCert(),
+  });
+  const body = placeOrder(r);
+  assert.equal(body.amount, 2078);
+  assert.equal(body.details.total, 78);
+  assert.equal(body.products.length, 1);
+});
+
+test("live cart fields: sources in order, nothing when there is nothing", () => {
+  const read = (tcart, tp) => plain(load({ tcart }).api.readLiveCartFields(tp));
+  assert.deepEqual(read(liveCert(), null), { promocode: "CERT2000", total: 78 });
+  // No code in the cart: Tilda's payment string is the fallback.
+  assert.deepEqual(read({ amount: 78, promocode: "" }, { amount: "78.5", promocode: " CERT2000 " }), {
+    promocode: "CERT2000",
+    total: 78.5,
+  });
+  assert.deepEqual(read(undefined, { amount: 0, promocode: { promocode: "X" } }), {});
+  assert.deepEqual(read(undefined, null), {});
+});
+
+test("subtotal: prodamount first, else amount, else nothing", () => {
+  assert.equal(api.subtotalOf({ prodamount: "2078", amount: 78 }), 2078);
+  assert.equal(api.subtotalOf({ amount: 1540 }), 1540);
+  assert.equal(api.subtotalOf({ prodamount: 0, amount: "x" }), 0);
+  assert.equal(api.subtotalOf(null), 0);
 });
