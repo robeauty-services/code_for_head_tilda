@@ -492,27 +492,35 @@
   /* ---------- стан однієї спроби ---------- */
   function fresh(id) { return { id: id, done: false, sent: false, nosendT: 0, stallT: 0, trail: [] }; }
   var A = fresh(null);
-  function clearTimers() { clearTimeout(A.nosendT); clearTimeout(A.stallT); }
+  /* Окрема спроба всередині одного checkout_id. Пізня відповідь журналу не відкриває старе повідомлення. */
+  var attempt = 0;
+  function clearTimers() { attempt++; A.stalled = false; clearTimeout(A.nosendT); clearTimeout(A.stallT); hideHelp(); }
   function cartForm(t) { return t && t.closest ? (t.closest('.t706') && (t.tagName === 'FORM' ? t : t.closest('form'))) : null; }
 
-  function onClick(form) {
+  function onClick(form, event) {
     if (!A.id || A.done) { A = fresh(uuid()); }
     /* відправка вже йде: повторний клік не скидає її таймер (інакше хибний nosend) */
-    if (A.sent) { send(base('click', { f: snapshot(form) })); return; }
+    var btn = form.querySelector('.t-submit');
+    var pending = btn && (btn.tildaSendingStatus === '1' || btn.classList.contains('t-btn_sending'));
+    if (A.sent || (A.stalled && pending)) { send(base('click', { f: snapshot(form) })); return; }
     clearTimers();
     var f = snapshot(form);
     identify(f.phone);
     clarity('set', 'checkout_id', A.id);
     clarity('event', 'checkout_click');
     send(base('click', { f: f }));
-    var me = A;
+    var me = A, ticket = attempt, rejected = [];
+    /* Людина може виправити поле до таймера. Зберігаємо тільки назви помилкових полів. */
+    if (event) setTimeout(function () {
+      if (ticket === attempt && me === A && !A.sent && !A.done && event.defaultPrevented) rejected = formErrors(form);
+    }, 0);
     A.nosendT = setTimeout(function () {
-      if (me !== A || A.sent || A.done) return;
+      if (ticket !== attempt || me !== A || A.sent || A.done) return;
       /* власна перевірка полів сайту (місто/відділення тощо) могла зупинити відправку без події Тільди — це не збій */
-      var bad = formErrors(form);
-      if (bad.length) { clarity('event', 'checkout_form_error'); send(base('error', { formErrors: bad, detail: 'site validation' })); return; }
+      var bad = rejected.length ? rejected : formErrors(form);
+      if (bad.length) { clarity('event', 'checkout_form_error'); send(base('error', { formErrors: bad, detail: rejected.length ? 'site validation at click' : 'site validation' })); return; }
       clarity('event', 'checkout_nosend');
-      send(base('nosend', { f: snapshot(form), detail: 'no send in ' + NOSEND_MS + 'ms; clicks: ' + A.trail.join(' ') }), true).then(function (ok) { if (me === A && !A.sent) showHelp('nosend', ok); });
+      send(base('nosend', { f: snapshot(form), detail: 'no send in ' + NOSEND_MS + 'ms; clicks: ' + A.trail.join(' ') }), true).then(function (ok) { if (ticket === attempt && me === A && !A.sent && !A.done) showHelp('nosend', ok); });
     }, NOSEND_MS);
   }
 
@@ -521,7 +529,7 @@
       var btn = e.target && e.target.closest && e.target.closest('.t706 .t-submit');
       if (!btn) return;
       var form = btn.closest('form');
-      if (form) { onClick(form); trail(e); }
+      if (form) { onClick(form, e); trail(e); }
     } catch (x) {}
   }, true);
 
@@ -542,15 +550,14 @@
       var form = cartForm(e.target); if (!form) return;
       if (!A.id || A.done) onClick(form);
       A.sent = true;
-      clearTimeout(A.nosendT);
+      clearTimers();
       send(base('beforesend', { f: snapshot(form) }));
-      clearTimeout(A.stallT);
-      var me = A;
+      var me = A, ticket = attempt;
       A.stallT = setTimeout(function () {
-        if (me !== A || A.done) return;
-        A.sent = false; /* далі дозволяємо нову спробу */
+        if (ticket !== attempt || me !== A || A.done) return;
+        A.sent = false; A.stalled = true; /* Тільда ще може чекати на відповідь */
         clarity('event', 'checkout_stall');
-        send(base('stall', { f: snapshot(form), detail: 'no answer in ' + STALL_MS + 'ms' }), true).then(function (ok) { if (me === A) showHelp('stall', ok); });
+        send(base('stall', { f: snapshot(form), detail: 'no answer in ' + STALL_MS + 'ms' }), true).then(function (ok) { if (ticket === attempt && me === A && !A.done && !A.sent) showHelp('stall', ok); });
       }, STALL_MS);
     } catch (x) {}
   });
@@ -558,7 +565,7 @@
   document.addEventListener('tildaform:aftersuccess', function (e) {
     try {
       if (!cartForm(e.target) || !A.id) return;
-      A.done = true; clearTimers(); hideHelp();
+      A.done = true; clearTimers();
       clarity('event', 'checkout_success');
       send(base('success', {}));
     } catch (x) {}
