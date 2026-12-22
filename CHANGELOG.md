@@ -20,7 +20,7 @@
 
 ### 22.12.2026
 
-- **robeauty.me** — Safari 27.3 з темною темою не перефарбовує сайт у темний: `<meta name="color-scheme" content="light only">` на початку HEAD. На сайті стоїть із 17.12, у шаблоні її не було — наступна вставка HEAD стерла б її (#PR) · вставлено в Тільду 17.12
+- **robeauty.me** — Safari 27.3 з темною темою не перефарбовує сайт у темний: `<meta name="color-scheme" content="light only">` на початку HEAD. На сайті стоїть із 17.12, у шаблоні її не було — наступна вставка HEAD стерла б її ([#80](https://github.com/robeauty-services/code_for_head_tilda/pull/80)) · вставлено в Тільду 17.12
 
 ### 21.12.2026
 
