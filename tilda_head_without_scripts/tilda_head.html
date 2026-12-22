@@ -18,6 +18,156 @@
 })();
 </script>
 
+<!-- RB: раннє натискання «Забрати» / «До кошика» і сліпа зона журналу оформлення (21.12.2026).
+  1) Посилання #order: tilda-cart-1.1 вішає свій обробник лише в tcart__init (разом із window.tcart_initted="yes"),
+     тож натискання до готовності кошика (повільна мережа, 4–20 с) губилося. Тепер, поки кошик не готовий, натискання
+     затримуємо (одне, останнє), на кнопці пишемо «Додаємо в кошик…», а щойно кошик готовий — натискаємо самі один раз.
+     Людина натиснула сама після готовності — наш повтор скасовуємо. Кошика нема 30 с — підпис повертаємо, нічого не натискаємо.
+     Clarity: order_early_tap, order_early_replay, order_early_timeout.
+  2) «Оформити» (.t706 .t-submit): click, pointerup і touchend на window у фазі захоплення передаємо у window.__rbCheckoutPre —
+     його оголошує «страховка кошика» нижче. Так журнал бачить натискання, які гасять раніше за нього: вимкнена кнопка
+     (у неї pointer-events:none — дотик іде на обгортку під нею), «@» в адресі (rec6454871703), бонусна перевірка head.min.js.
+  Стоїть одразу після блоку Members, до всіх інших скриптів: слухачі window у фазі захоплення спрацьовують у порядку реєстрації.
+  Код і перевірки: ops/clarity-2112/head/. Відкат: видалити цей блок і вставку «21.12.2026» у «страховці кошика»
+  (python3 ops/clarity-2112/head/patch.py <поточний HEAD> <вихід> --undo). -->
+<script>
+(function () {
+  if (window.__rbOrderEarly) return;
+  window.__rbOrderEarly = true;
+
+  /* ---------- 1. раннє натискання #order ---------- */
+  var LABEL = 'Додаємо в кошик…', STEP = 100, LIMIT = 30000;
+  var LABEL_RE = /Додаємо\s+в\s+кошик…/; /* типограф сторінки ставить нерозривний пробіл після «в» */
+  var P = null; /* відкладене натискання: { el, href, t, node, text, shown, busy, timer } */
+  function ev(name) {
+    try { if (typeof window.clarity === 'function') window.clarity('event', name); } catch (e) {}
+  }
+  function ready() { return window.tcart_initted === 'yes'; }
+  function elem(t) { return t && t.nodeType !== 1 ? t.parentNode : t; }
+  /* перший непорожній видимий текстовий вузол: у кнопок Тільди текст усередині span/таблиці */
+  function firstText(el) {
+    var w = document.createTreeWalker(el, 4, null, false), n, p;
+    while ((n = w.nextNode())) {
+      if (!/\S/.test(n.nodeValue || '')) continue;
+      p = n.parentNode;
+      if (p && p.getClientRects().length && getComputedStyle(p).visibility !== 'hidden') return n;
+    }
+    return null;
+  }
+  function mark(p) {
+    try {
+      var n = firstText(p.el), m;
+      if (n) {
+        m = /^(\s*)[\s\S]*?(\s*)$/.exec(n.nodeValue);
+        p.node = n; p.text = n.nodeValue; p.shown = m[1] + LABEL + m[2];
+        n.nodeValue = p.shown;
+      }
+    } catch (e) {}
+    try { p.busy = p.el.getAttribute('aria-busy'); p.el.setAttribute('aria-busy', 'true'); } catch (e) {}
+  }
+  function unmark(p) {
+    try {
+      var n = p.node, w, x;
+      if (n && n.parentNode && p.el.contains(n) && LABEL_RE.test(n.nodeValue) && n.nodeValue.replace(LABEL_RE, '') === p.shown.replace(LABEL, '')) {
+        n.nodeValue = p.text;
+      } else if (n) {
+        /* сторінка переписала текст кнопки (ціна, типограф) — прибираємо наш підпис там, де він тепер */
+        w = document.createTreeWalker(p.el, 4, null, false);
+        while ((x = w.nextNode())) if (LABEL_RE.test(x.nodeValue)) { x.nodeValue = x.nodeValue.replace(LABEL_RE, p.text.replace(/^\s+|\s+$/g, '')); break; }
+      }
+    } catch (e) {}
+    try { if (p.busy === null) p.el.removeAttribute('aria-busy'); else p.el.setAttribute('aria-busy', p.busy); } catch (e) {}
+  }
+  function drop() {
+    var p = P;
+    P = null;
+    if (p) { clearInterval(p.timer); unmark(p); }
+  }
+  /* кнопку перемалювали до готовності кошика — беремо іншу з тим самим href, лише якщо вона одна
+     (голий «#order» мають усі картки каталогу: інакше додали б чужий товар) */
+  function byHref(href) {
+    var a = document.querySelectorAll('[href^="#order"]'), i, f = null;
+    for (i = 0; i < a.length; i++) if (a[i].getAttribute('href') === href) { if (f) return null; f = a[i]; }
+    return f;
+  }
+  function tick() {
+    try {
+      var p = P;
+      if (!p) return;
+      if (ready()) {
+        clearInterval(p.timer);
+        setTimeout(function () {
+          try {
+            if (P !== p) return; /* людина вже натиснула сама */
+            drop();
+            var el = document.documentElement.contains(p.el) ? p.el : byHref(p.href);
+            if (!el) return;
+            ev('order_early_replay');
+            el.click();
+          } catch (e) {}
+        }, 0);
+      } else if (Date.now() - p.t >= LIMIT) {
+        drop();
+        OFF = true; /* кошик так і не готовий — більше не перехоплюємо, сторінка поводиться як до правки */
+        ev('order_early_timeout');
+      }
+    } catch (e) {}
+  }
+  var OFF = false;
+  window.addEventListener('click', function (e) {
+    try {
+      var t = elem(e.target), el = t && t.closest ? t.closest('[href^="#order"]') : null;
+      if (!el) return;
+      if (ready() || OFF) {
+        if (P && e.isTrusted) drop(); /* людина натиснула сама — наш повтор уже не потрібен */
+        return;
+      }
+      /* без stopImmediatePropagation: інші слухачі window (напр. лічильник select_item) бачать справжнє натискання */
+      e.preventDefault();
+      e.stopPropagation();
+      if (P && P.el === el) return;
+      drop();
+      P = { el: el, href: el.getAttribute('href'), t: Date.now(), node: null, text: '', shown: '', busy: null, timer: 0 };
+      mark(P);
+      P.timer = setInterval(tick, STEP);
+      ev('order_early_tap');
+    } catch (x) {}
+  }, true);
+
+  /* ---------- 2. «Оформити» — у журнал оформлення раніше за всіх ---------- */
+  /* вимкнена Тільдою кнопка (.t706__submit_disable: pointer-events:none) подій не отримує — дотик падає на те, що під нею
+     (обгортка .t-form__submit); рахуємо його натисканням кнопки, якщо точка в межах кнопки */
+  function offBtn(t, e) {
+    var f = t.closest('.t706 form'), btn = f && f.querySelector('.t-submit'), pt, r;
+    if (!btn || !(btn.disabled || btn.classList.contains('t706__submit_disable'))) return null;
+    pt = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0] : e;
+    r = btn.getBoundingClientRect();
+    return pt.clientX >= r.left && pt.clientX <= r.right && pt.clientY >= r.top && pt.clientY <= r.bottom ? btn : null;
+  }
+  function onBtn(e) {
+    var t = elem(e.target);
+    return t && t.closest ? (t.closest('.t706 .t-submit') || offBtn(t, e)) : null;
+  }
+  /* дотик рахуємо, лише якщо він і почався на кнопці (свайп чи протяг, що закінчився на ній, — не натискання) */
+  var DOWN = false;
+  function down(e) { try { DOWN = !!onBtn(e); } catch (x) { DOWN = false; } }
+  window.addEventListener('pointerdown', down, true);
+  window.addEventListener('touchstart', down, { capture: true, passive: true });
+  window.addEventListener('pointercancel', function () { DOWN = false; }, true);
+  function pre(e, kind) {
+    try {
+      var t = elem(e.target), direct = t && t.closest ? t.closest('.t706 .t-submit') : null;
+      if ((kind !== 'click' || !direct) && !DOWN) return; /* click повз вимкнену кнопку — теж лише якщо почався на ній */
+      var btn = onBtn(e);
+      if (btn && typeof window.__rbCheckoutPre === 'function') window.__rbCheckoutPre(e, btn, kind);
+    } catch (x) {}
+  }
+  window.addEventListener('click', function (e) { pre(e, 'click'); }, true);
+  window.addEventListener('pointerup', function (e) { pre(e, 'pointerup'); }, true);
+  window.addEventListener('touchend', function (e) { pre(e, 'touchend'); }, { capture: true, passive: true });
+})();
+</script>
+
 <!-- RB: порядок товарів у каталогах від відділу виробництва (08.11.2026).
   Керування: robeauty.me/catalog-order (пароль). Конфіг: Supabase clientROBEAUTY, edge function catalog-order, таблиці catalog_order і catalog_order_parts.
   Діє лише на /products, /early-access, /early-access-v1 (і лише на тих, що увімкнені в конфігу).
@@ -360,6 +510,8 @@
      повідомлення з контактами замість «чорного поля».
   3) Clarity: identify за телефоном (Clarity сам хешує його на пристрої), тег checkout_id, події checkout_*.
      Знайти клієнтку: Clarity → Фільтри → Настраиваемый идентификатор пользователя → 380XXXXXXXXX.
+  4) 21.12.2026: натискання «Оформити», погашені раніше за журнал, — подія click без полів форми з причиною в detail
+     (window.__rbCheckoutPre; викликає ранній блок на початку HEAD). Відкат цього пункту: ops/clarity-2112/head/patch.py --undo.
   Відкат: видалити цей блок. -->
 <script>
 (function () {
@@ -524,12 +676,47 @@
     }, NOSEND_MS);
   }
 
+  /* 21.12.2026: натискання «Оформити», погашені раніше за слухача нижче: вимкнена кнопка (до неї click не доходить),
+     «@» в адресі (rec6454871703: window capture + stopImmediatePropagation), бонусна перевірка head.min.js.
+     Ранній блок на початку HEAD передає сюди click / pointerup / touchend. Подія до журналу не дійшла — одна подія click
+     без полів форми, причина в detail; не частіше разу на 1,5 с на причину; таймерів nosend/stall не запускає.
+     Звичайне натискання — як і раніше, рівно одна подія click. Відкат: ops/clarity-2112/head/patch.py --undo. */
+  var seen = null, seenAt = 0, stopAt = {};
+  function shown(el) { return !!el && el.offsetParent !== null && /\S/.test(el.textContent || ''); }
+  function stopWhy(off, form) {
+    if (off) return 'button_disabled';
+    var g = form.querySelector('.t-input-group[data-field-name="address"]'), i = g && g.querySelector('input[name="address"]');
+    if (shown(form.querySelector('.rb-addr-err')) || (g && g.classList.contains('rbf-bad') && i && /@/.test(i.value || ''))) return 'address_email';
+    var r = document.querySelector('.t706 .rb-redeem'), b = form.querySelector('.t-submit');
+    /* помилка бонусів видна або бонуси ще перевіряються (кнопка напівпрозора) */
+    if (r && (shown(r.querySelector('.rb-redeem__note--err')) || (r.querySelector('.rb-redeem__applied') && b && b.style.opacity === '0.6'))) return 'bonus';
+    return 'other';
+  }
+  window.__rbCheckoutPre = function (e, btn, kind) {
+    try {
+      var form = btn.closest('form'), off = !!btn.disabled || btn.classList.contains('t706__submit_disable'), t0 = Date.now();
+      if (!form || (kind !== 'click' && !off)) return; /* звичайний дотик: click прийде і журнал його побачить */
+      setTimeout(function () {
+        try {
+          if (kind === 'click' ? seen === e : seenAt >= t0) return; /* журнал натискання побачив */
+          var why = stopWhy(off, form), now = Date.now();
+          /* кнопку вимикає й сама Тільда, поки відправляє замовлення і 3 с після відповіді, — це не зупинка */
+          if (why === 'button_disabled' && (A.sent || A.done)) return;
+          if (now - (stopAt[why] || 0) < 1500) return;
+          stopAt[why] = now;
+          if (!A.id || A.done) A = fresh(uuid());
+          send(base('click', { detail: ('stopped before journal: ' + why + '; prevented=' + (e.defaultPrevented ? 1 : 0) + '; ' + (e.isTrusted ? 'h' : 's') + ':' + kind).slice(0, 200) }));
+        } catch (x) {}
+      }, 0);
+    } catch (x) {}
+  };
+
   document.addEventListener('click', function (e) {
     try {
       var btn = e.target && e.target.closest && e.target.closest('.t706 .t-submit');
       if (!btn) return;
       var form = btn.closest('form');
-      if (form) { onClick(form, e); trail(e); }
+      if (form) { seen = e; seenAt = Date.now(); onClick(form, e); trail(e); }
     } catch (x) {}
   }, true);
 
