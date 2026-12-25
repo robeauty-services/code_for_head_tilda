@@ -23,14 +23,17 @@ function load(flags) {
   function XMLHttpRequest() {}
   XMLHttpRequest.prototype.open = function (...args) {
     opened.push(args);
+    return this;
   };
   const window = Object.assign({}, flags);
-  vm.runInNewContext(block, { window, XMLHttpRequest });
+  const context = vm.createContext({ window, XMLHttpRequest });
+  vm.runInContext(block, context);
   const send = (url) => {
     new XMLHttpRequest().open("GET", url, true);
     return opened[opened.length - 1];
   };
-  return { api: window.rbSearchRu, send };
+  const reload = () => vm.runInContext(block, context);
+  return { api: window.rbSearchRu, send, opened, reload, XMLHttpRequest };
 }
 
 test("Russian words become Ukrainian", () => {
@@ -51,9 +54,24 @@ test("Russian words become Ukrainian", () => {
     "от темных кругов": "від темних кіл",
     "ночная сыворотка": "нічна сироватка",
     "для чувствительной кожи": "для чутливої шкіри",
-    "витамин с": "вітамін с",
-    "витамин с для лица": "вітамін с для обличчя",
+    "витамин с": "вітамін c",
+    "витамин с для лица": "вітамін c для обличчя",
     "от акне": "від акне",
+    "крем для век": "крем для повік",
+    "подарочный набор": "подарунковий набір",
+    "подарочный сертификат": "подарунковий сертифікат",
+    "крем для лица и шеи": "крем для обличчя і шиї",
+    "гидрофильное масло": "гідрофільна олія",
+    "Вітамін С для обличчя": "Вітамін c для обличчя",
+    "вітамін с": "вітамін c",
+    "автозагар для тела": "автозасмага для тіла",
+    "уход за кожей": "догляд за шкіри",
+    спф50: "spf 50",
+    "СПФ-50": "spf-50",
+    "крем-сыворотка": "крем-сироватка",
+    "сыворотка/крем": "сироватка/крем",
+    "«пенка»": "«пінка»",
+    "набор с ретинолом": "набір з ретинолом",
   };
   for (const [ru, uk] of Object.entries(cases)) assert.equal(api.translate(ru), uk);
 });
@@ -71,7 +89,8 @@ test("Ukrainian and Latin queries go out untouched", () => {
     "", "с", "от", "тон", "тонік", "тонер", "сироватка", "сироватка для обличчя", "пінка",
     "зморшки", "під очі", "набір", "набір ранок і вечір", "глибокі зморшки", "подарунок",
     "темні кола", "очищення", "крем для рук", "крем для шиї", "захист", "шампунь", "пензлик",
-    "кожний день", "spf 50", "Argireline 2%", "max", "1=3", "retinol",
+    "кожний день", "набори", "масло", "масло ши", "сироватка с", "авто", "автоза",
+    "автозасмага", "глазур", "телогенове випадіння", "кругові рухи", "вектор", "об'єм", "spf 50", "Argireline 2%", "max", "1=3", "retinol",
   ]) assert.equal(api.translate(q), q);
 });
 
@@ -91,7 +110,13 @@ test("only the query of the two search requests is changed", () => {
     send(`${store}x&filters%5Bquery%5D=${q("крем под глаза")}`)[1],
     `${store}x&filters%5Bquery%5D=${q("крем під очі")}`
   );
+  // The spare server of the catalogue.
+  assert.equal(
+    send(`https://store2.tildaapi.com/api/getproductslist/?filters[query]=${q("пенка")}`)[1],
+    `https://store2.tildaapi.com/api/getproductslist/?filters[query]=${q("пінка")}`
+  );
   for (const url of [
+    `https://example.com/api/getproductslist/?filters[query]=${q("пенка")}`,
     `https://search.tildacdn.com/search/?p=1&q=${q("сироватка")}&page=1`,
     `https://example.com/search/?q=${q("сыворотка")}`,
     "https://search.tildacdn.com/search/?q=%E0%A4%A",
@@ -102,6 +127,20 @@ test("only the query of the two search requests is changed", () => {
   const args = send(url);
   assert.equal(args[1], url);
   assert.equal(args[2], true);
+});
+
+test("a request is opened exactly as the page asked", () => {
+  const { opened, reload, XMLHttpRequest } = load();
+  const url = `https://search.tildacdn.com/search/?q=${encodeURIComponent("пенка")}`;
+  const request = new XMLHttpRequest();
+  // Two arguments stay two: open(method, url, undefined) would be synchronous.
+  assert.equal(request.open("GET", url), request);
+  assert.equal(opened.pop().length, 2);
+  request.open("POST", url, true, "u", "p");
+  assert.deepEqual(opened.pop().slice(2), [true, "u", "p"]);
+  const wrapped = XMLHttpRequest.prototype.open;
+  reload();
+  assert.equal(XMLHttpRequest.prototype.open, wrapped);
 });
 
 test("the off switch leaves requests alone", () => {

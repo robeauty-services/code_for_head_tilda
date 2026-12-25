@@ -6688,15 +6688,17 @@ document.addEventListener("DOMContentLoaded", function () {
     var STEMS = [
       ["глазами", "очима"],
       ["глаза", "очі"],
-      ["глаз", "очей"],
       ["сыворот", "сироватка"],
       ["сиворот", "сироватка"],
       ["сироворот", "сироватка"],
       ["сыров", "сироватка"],
+      ["сывар", "сироватка"],
+      ["сывро", "сироватка"],
       ["пенк", "пінка"],
       ["умыван", "вмивання"],
       ["умывалк", "вмивання"],
       ["очищени", "очищення"],
+      ["очищающ", "очищення"],
       ["тоник", "тонік"],
       ["пилинг", "пілінг"],
       ["патчи", "патчі"],
@@ -6709,19 +6711,22 @@ document.addEventListener("DOMContentLoaded", function () {
       ["шеи", "шиї"],
       ["шея", "шиї"],
       ["шею", "шиї"],
-      ["тела", "тіла"],
-      ["тело", "тіла"],
       ["веки", "повік"],
       ["веко", "повік"],
       ["отеков", "набряків"],
       ["отёков", "набряків"],
       ["отеки", "набряки"],
       ["отёки", "набряки"],
+      ["отечн", "набряки"],
+      ["отёчн", "набряки"],
       ["увлажнени", "зволоження"],
       ["увлажн", "зволож"],
       ["восстан", "відновлення"],
       ["питател", "жив"],
-      ["гиалурон", "гіалурон"],
+      ["гиалур", "гіалурон"],
+      ["гидрофил", "гідрофільна"],
+      ["коллаген", "колаген"],
+      ["микроигл", "мікроголками"],
       ["керамид", "кераміди"],
       ["бакучиол", "бакучіол"],
       ["ниацинамид", "ніацинамід"],
@@ -6731,6 +6736,9 @@ document.addEventListener("DOMContentLoaded", function () {
       ["осветл", "освітлення"],
       ["отбел", "освітлення"],
       ["лифтинг", "ліфтинг"],
+      ["омолаж", "омолодження"],
+      ["омолож", "омолодження"],
+      ["подбород", "підборіддя"],
       ["подтяж", "підтяж"],
       ["подтяг", "підтяг"],
       ["прыщ", "акне"],
@@ -6740,16 +6748,15 @@ document.addEventListener("DOMContentLoaded", function () {
       ["ночн", "нічна"],
       ["дневной", "денний"],
       ["дневн", "денна"],
+      ["подароч", "подарунковий"],
+      ["сертификат", "сертифікат"],
       ["подарок", "подарунок"],
-      ["подарки", "подарунок"],
-      ["автозагар", "засмага"],
-      ["загар", "засмага"],
+      ["подарк", "подарунок"],
+      ["автозагар", "автозасмага"],
       ["темных", "темних"],
       ["тёмных", "темних"],
       ["темные", "темні"],
       ["тёмные", "темні"],
-      ["кругов", "кіл"],
-      ["круги", "кола"],
       ["солнцезащит", "сонцезахисний"],
       ["солнц", "сонця"],
       ["защит", "захист"],
@@ -6761,22 +6768,61 @@ document.addEventListener("DOMContentLoaded", function () {
       ["чувствит", "чутлива"],
       ["кожи", "шкіри"],
       ["кожа", "шкіра"],
+      ["уход", "догляд"],
+      ["мужск", "чоловічий"],
+      ["мужчин", "чоловічий"],
       ["спф", "spf"],
       ["аргирелин", "argireline"],
       ["аргірелін", "argireline"],
     ];
 
-    // Short words are swapped only as whole words.
+    // These are swapped only as whole words: Ukrainian words start the same way
+    // («глазур», «телогенове», «кругові»).
+    var WHOLE = {
+      глаз: "очей",
+      век: "повік",
+      тела: "тіла",
+      тело: "тіла",
+      кожу: "шкіри",
+      кожей: "шкіри",
+      загар: "засмага",
+      загара: "засмага",
+      круги: "кола",
+      кругов: "кіл",
+      набор: "набір",
+      наборы: "набір",
+      волос: "волосся",
+      волосы: "волосся",
+    };
+
+    // And these only next to another word.
     var WORDS = {
       под: "під",
       от: "від",
       против: "проти",
       вокруг: "навколо",
+      и: "і",
     };
 
-    function translateWord(word) {
+    function has(list, key) {
+      return Object.prototype.hasOwnProperty.call(list, key);
+    }
+
+    function translateWord(part) {
+      // «спф50»: the number stays.
+      var word = part.replace(/\d.*$/, "");
+      if (!word) return part;
+      // The site writes «SPF 50», and «spf50» finds six times less.
+      if (word.toLowerCase() === "спф" && word !== part) {
+        return "spf " + part.slice(word.length);
+      }
+      return translateLetters(word) + part.slice(word.length);
+    }
+
+    function translateLetters(word) {
       var low = word.toLowerCase();
       var i;
+      if (has(WHOLE, low)) return WHOLE[low];
       for (i = 0; i < STEMS.length; i++) {
         if (low.indexOf(STEMS[i][0]) === 0) return STEMS[i][1];
       }
@@ -6794,9 +6840,10 @@ document.addEventListener("DOMContentLoaded", function () {
     function translate(query) {
       var text = String(query || "");
       var swapped = false;
-      var parts = text.split(/(\s+)/);
-      var out = parts.map(function (part) {
-        var next = translateWord(part);
+      // Words are at even places, what stands between them is at odd ones.
+      var parts = text.split(/([\s\-\/,.+"«»()!?]+)/);
+      var out = parts.map(function (part, i) {
+        var next = i % 2 ? part : translateWord(part);
         if (next !== part) swapped = true;
         return next;
       });
@@ -6805,10 +6852,14 @@ document.addEventListener("DOMContentLoaded", function () {
       if (swapped || parts.length > 1) {
         out = out.map(function (part, i) {
           var low = part.toLowerCase();
-          if (Object.prototype.hasOwnProperty.call(WORDS, low)) return WORDS[low];
-          // «набор с ретинолом», but not «витамин с».
-          if (low === "с" && out[i + 2] && !/^вітамін/.test(out[i - 2] || "")) {
-            return "з";
+          if (has(WORDS, low)) return WORDS[low];
+          if (swapped && low === "масло") return "олія";
+          if (low === "с") {
+            // The vitamin is written with the Latin C on the site, so «вітамін
+            // с» finds 2 results and «вітамін c» finds 10.
+            if (part === "С" || /^в[іи]т/i.test(out[i - 2] || "")) return "c";
+            // «набор с ретинолом».
+            if (out[i + 2]) return "з";
           }
           return part;
         });
@@ -6819,7 +6870,8 @@ document.addEventListener("DOMContentLoaded", function () {
     var TARGETS = [
       { url: /^https?:\/\/search\.tilda[a-z]*\.[a-z]+\/search\//i, key: "q" },
       {
-        url: /^https?:\/\/store\.tilda[a-z]*\.[a-z]+\/api\/getproductslist\//i,
+        // store2 is the spare server the catalogue goes to after a timeout.
+        url: /^https?:\/\/store\d*\.tilda[a-z]*\.[a-z]+\/api\/getproductslist\//i,
         key: "filters[query]",
       },
     ];
