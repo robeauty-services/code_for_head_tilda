@@ -6658,3 +6658,218 @@ document.addEventListener("DOMContentLoaded", function () {
     report: function () { return { wrapped: !!(window.tcart__updateProductsPrice && window.tcart__updateProductsPrice.__rbGuard), events: events.slice() }; }
   };
 })();
+
+/* ===================== 18. Search understands Russian ===================== */
+/* The site is indexed in Ukrainian only, so «сыворотка», «пенка», «спф» gave an
+   empty search screen while «сироватка» finds 65 results (checked 25.12.2026).
+
+   What the section does: the words of the query are swapped for the Ukrainian
+   ones in the REQUEST, just before it leaves the page. What the customer typed
+   stays in the field. Two requests are covered:
+     - the search in the header: search.tildacdn.com/search/?q=…
+     - the search inside the catalogue: store.tildaapi.one/api/getproductslist/
+       ?…filters[query]=…
+
+   A word is swapped only when it starts like a Russian word from the list. The
+   search runs on every letter, so an unfinished word counts too: from 4
+   letters, or from 3 when it has a letter Ukrainian does not have (ы, э, ъ,
+   ё). Everything else goes out untouched.
+
+   Diagnostics: rbSearchRu.translate("сыворотка") in the console.
+   Off switch: window.RB_SEARCH_RU_OFF = true before this script. */
+(function () {
+  try {
+    if (window.rbSearchRu || window.RB_SEARCH_RU_OFF) return;
+
+    // [start of the Russian word, Ukrainian word]. The first match wins, so a
+    // longer start goes before a shorter one. Whole words, not stems: both
+    // searches know the forms of a word and find more by «сироватка» (57 in the
+    // catalogue) than by «сироват» (22).
+    var STEMS = [
+      ["глазами", "очима"],
+      ["глаза", "очі"],
+      ["глаз", "очей"],
+      ["сыворот", "сироватка"],
+      ["сиворот", "сироватка"],
+      ["сироворот", "сироватка"],
+      ["сыров", "сироватка"],
+      ["пенк", "пінка"],
+      ["умыван", "вмивання"],
+      ["умывалк", "вмивання"],
+      ["очищени", "очищення"],
+      ["тоник", "тонік"],
+      ["пилинг", "пілінг"],
+      ["патчи", "патчі"],
+      ["патчей", "патчі"],
+      ["морщины", "зморшки"],
+      ["морщин", "зморшок"],
+      ["лица", "обличчя"],
+      ["лицо", "обличчя"],
+      ["лицу", "обличчя"],
+      ["шеи", "шиї"],
+      ["шея", "шиї"],
+      ["шею", "шиї"],
+      ["тела", "тіла"],
+      ["тело", "тіла"],
+      ["веки", "повік"],
+      ["веко", "повік"],
+      ["отеков", "набряків"],
+      ["отёков", "набряків"],
+      ["отеки", "набряки"],
+      ["отёки", "набряки"],
+      ["увлажнени", "зволоження"],
+      ["увлажн", "зволож"],
+      ["восстан", "відновлення"],
+      ["питател", "жив"],
+      ["гиалурон", "гіалурон"],
+      ["керамид", "кераміди"],
+      ["бакучиол", "бакучіол"],
+      ["ниацинамид", "ніацинамід"],
+      ["витамин", "вітамін"],
+      ["пигментации", "пігментації"],
+      ["пигмент", "пігментація"],
+      ["осветл", "освітлення"],
+      ["отбел", "освітлення"],
+      ["лифтинг", "ліфтинг"],
+      ["подтяж", "підтяж"],
+      ["подтяг", "підтяг"],
+      ["прыщ", "акне"],
+      ["антицеллюлит", "антицелюліт"],
+      ["целлюлит", "целюліт"],
+      ["ночной", "нічний"],
+      ["ночн", "нічна"],
+      ["дневной", "денний"],
+      ["дневн", "денна"],
+      ["подарок", "подарунок"],
+      ["подарки", "подарунок"],
+      ["автозагар", "засмага"],
+      ["загар", "засмага"],
+      ["темных", "темних"],
+      ["тёмных", "темних"],
+      ["темные", "темні"],
+      ["тёмные", "темні"],
+      ["кругов", "кіл"],
+      ["круги", "кола"],
+      ["солнцезащит", "сонцезахисний"],
+      ["солнц", "сонця"],
+      ["защит", "захист"],
+      ["сухой", "сухої"],
+      ["сухая", "суха"],
+      ["жирной", "жирної"],
+      ["жирная", "жирна"],
+      ["чувствительной", "чутливої"],
+      ["чувствит", "чутлива"],
+      ["кожи", "шкіри"],
+      ["кожа", "шкіра"],
+      ["спф", "spf"],
+      ["аргирелин", "argireline"],
+      ["аргірелін", "argireline"],
+    ];
+
+    // Short words are swapped only as whole words.
+    var WORDS = {
+      под: "під",
+      от: "від",
+      против: "проти",
+      вокруг: "навколо",
+    };
+
+    function translateWord(word) {
+      var low = word.toLowerCase();
+      var i;
+      for (i = 0; i < STEMS.length; i++) {
+        if (low.indexOf(STEMS[i][0]) === 0) return STEMS[i][1];
+      }
+      var foreign = /[ыэъё]/.test(low);
+      if (low.length < (foreign ? 3 : 4)) return word;
+      for (i = 0; i < STEMS.length; i++) {
+        if (STEMS[i][0].indexOf(low) !== 0) continue;
+        // «темн», «пигм»…: a start that is the same in both languages stays.
+        if (STEMS[i][1].indexOf(low) === 0) return word;
+        return STEMS[i][1].slice(0, Math.max(3, low.length));
+      }
+      return word;
+    }
+
+    function translate(query) {
+      var text = String(query || "");
+      var swapped = false;
+      var parts = text.split(/(\s+)/);
+      var out = parts.map(function (part) {
+        var next = translateWord(part);
+        if (next !== part) swapped = true;
+        return next;
+      });
+      // «под» and «от» are swapped only when there is something else in the
+      // query («от акне»): alone they are an unfinished word.
+      if (swapped || parts.length > 1) {
+        out = out.map(function (part, i) {
+          var low = part.toLowerCase();
+          if (Object.prototype.hasOwnProperty.call(WORDS, low)) return WORDS[low];
+          // «набор с ретинолом», but not «витамин с».
+          if (low === "с" && out[i + 2] && !/^вітамін/.test(out[i - 2] || "")) {
+            return "з";
+          }
+          return part;
+        });
+      }
+      return out.join("");
+    }
+
+    var TARGETS = [
+      { url: /^https?:\/\/search\.tilda[a-z]*\.[a-z]+\/search\//i, key: "q" },
+      {
+        url: /^https?:\/\/store\.tilda[a-z]*\.[a-z]+\/api\/getproductslist\//i,
+        key: "filters[query]",
+      },
+    ];
+
+    function safeDecode(value) {
+      try {
+        return decodeURIComponent(value.replace(/\+/g, " "));
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function rewriteUrl(url) {
+      if (typeof url !== "string") return url;
+      for (var i = 0; i < TARGETS.length; i++) {
+        if (!TARGETS[i].url.test(url)) continue;
+        var cut = url.indexOf("?");
+        if (cut < 0) return url;
+        var key = TARGETS[i].key;
+        return (
+          url.slice(0, cut + 1) +
+          url
+            .slice(cut + 1)
+            .split("&")
+            .map(function (pair) {
+              var eq = pair.indexOf("=");
+              if (eq < 0 || safeDecode(pair.slice(0, eq)) !== key) return pair;
+              var query = safeDecode(pair.slice(eq + 1));
+              if (query === null) return pair;
+              var next = translate(query);
+              return next === query
+                ? pair
+                : pair.slice(0, eq + 1) + encodeURIComponent(next);
+            })
+            .join("&")
+        );
+      }
+      return url;
+    }
+
+    window.rbSearchRu = { translate: translate, rewriteUrl: rewriteUrl };
+
+    if (typeof XMLHttpRequest === "undefined") return;
+    var open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      var args = Array.prototype.slice.call(arguments);
+      try {
+        args[1] = rewriteUrl(url);
+      } catch (e) {}
+      return open.apply(this, args);
+    };
+  } catch (e) {}
+})();
