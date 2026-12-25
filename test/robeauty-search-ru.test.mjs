@@ -110,6 +110,11 @@ test("only the query of the two search requests is changed", () => {
     send(`${store}x&filters%5Bquery%5D=${q("крем под глаза")}`)[1],
     `${store}x&filters%5Bquery%5D=${q("крем під очі")}`
   );
+  // A space can come as «+».
+  assert.equal(
+    send(`https://search.tildacdn.com/search/?q=${q("крем")}+${q("под")}+${q("глаза")}`)[1],
+    `https://search.tildacdn.com/search/?q=${q("крем під очі")}`
+  );
   // The spare server of the catalogue.
   assert.equal(
     send(`https://store2.tildaapi.com/api/getproductslist/?filters[query]=${q("пенка")}`)[1],
