@@ -6927,3 +6927,308 @@ document.addEventListener("DOMContentLoaded", function () {
     };
   } catch (e) {}
 })();
+
+
+/* ===================== 19. Search shows prices and bestsellers ===================== */
+/* The search in the header (block T985) gives a picture and a name «… | ROBEAUTY»,
+   but no price: Tilda sends `price` empty. And an empty answer is a dead end.
+
+   What the section does, only after the customer has searched for something:
+     1. a price under every result that is in the catalogue. The number is the
+        one the page shows: RB_PRICES from the footer, then the catalogue;
+     2. «| ROBEAUTY» is cut from the names, the picture is the one from the
+        catalogue;
+     3. nothing found -> four first products of the catalogue and a button to
+        Instagram Direct;
+     4. one dataLayer event per query, `rb_search`, and `rb_search_click` when a
+        result is opened. A phone or an e-mail typed into the field never leaves
+        the page: the event says «(приховано)».
+
+   The catalogue is asked once and kept for 30 minutes in sessionStorage. If it
+   does not answer, the search stays as Tilda made it.
+
+   Diagnostics: rbSearchPlus.price("/fast-result-serum-new2024") in the console.
+   Off switch: window.RB_SEARCH_PLUS_OFF = true before this script. */
+(function () {
+  try {
+    if (window.rbSearchPlus || window.RB_SEARCH_PLUS_OFF) return;
+
+    var LIST =
+      "https://store.tildaapi.one/api/getproductslist/?storepartuid=835858024320" +
+      "&recid=742448472&getparts=true&getoptions=true&slice=1&size=500";
+    var DIRECT = "https://ig.me/m/robeauty_me";
+    var KEY = "rb_search_v1";
+    var TTL = 30 * 60 * 1000;
+    var HITS = 4;
+    var MARK = "data-rb-sp";
+
+    var items = null;
+    var waiting = null;
+
+    function pathOf(url) {
+      return String(url || "")
+        .replace(/^https?:\/\/[^\/]+/i, "")
+        .replace(/[?#].*$/, "")
+        .replace(/\/+$/, "")
+        .toLowerCase();
+    }
+
+    // «1 290.00» -> 1290
+    function toNumber(value) {
+      var n = parseFloat(String(value == null ? "" : value).replace(/[^\d.,]/g, "").replace(",", "."));
+      return n > 0 ? n : 0;
+    }
+
+    function cleanName(name) {
+      return String(name || "").replace(/\s*\|\s*ROBEAUTY\s*$/i, "");
+    }
+
+    // The catalogue, cut down to what the search needs.
+    function pack(products) {
+      return (products || [])
+        .map(function (p) {
+          var editions = (p.editions && p.editions.length ? p.editions : [p]).map(function (e) {
+            return [String(e.sku || "").trim(), toNumber(e.price)];
+          });
+          var img = "";
+          try {
+            img = (JSON.parse(p.gallery || "[]")[0] || {}).img || "";
+          } catch (e) {}
+          return { u: pathOf(p.buttonlink || p.url), t: cleanName(p.title), e: editions, i: img };
+        })
+        .filter(function (p) {
+          return p.u && p.t;
+        });
+    }
+
+    function format(n) {
+      var s = (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, "").replace(".", ",");
+      return s.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0") + "\u00a0₴";
+    }
+
+    function priceOf(item) {
+      if (!item) return "";
+      var now = window.RB_PRICES || {};
+      var all = item.e
+        .map(function (e) {
+          return toNumber(now[e[0]]) || e[1];
+        })
+        .filter(Boolean);
+      if (!all.length) return "";
+      var min = Math.min.apply(null, all);
+      return (Math.max.apply(null, all) > min ? "від " : "") + format(min);
+    }
+
+    function find(url) {
+      var path = pathOf(url);
+      for (var i = 0; path && i < (items || []).length; i++) {
+        if (items[i].u === path) return items[i];
+      }
+      return null;
+    }
+
+    function fromCache() {
+      try {
+        var c = JSON.parse(sessionStorage.getItem(KEY) || "null");
+        return c && c.p && c.p.length && Date.now() - c.t < TTL ? c.p : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function load(done) {
+      if (!items) items = fromCache();
+      if (items) return done();
+      if (waiting) return waiting.push(done);
+      waiting = [done];
+      var finish = function () {
+        var all = waiting;
+        waiting = null;
+        if (items)
+          all.forEach(function (f) {
+            f();
+          });
+      };
+      var x = new XMLHttpRequest();
+      x.open("GET", LIST, true);
+      x.timeout = 10000;
+      x.onload = function () {
+        try {
+          var p = pack(JSON.parse(x.responseText).products);
+          if (p.length) {
+            items = p;
+            sessionStorage.setItem(KEY, JSON.stringify({ t: Date.now(), p: p }));
+          }
+        } catch (e) {}
+        finish();
+      };
+      x.onerror = x.ontimeout = finish;
+      x.send();
+    }
+
+    // Digits of a phone and e-mails are nobody's business.
+    function safeTerm(value) {
+      var s = String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+      if (s.indexOf("@") > -1 || s.replace(/\D/g, "").length > 6) return "(приховано)";
+      return s.slice(0, 60);
+    }
+
+    window.rbSearchPlus = {
+      price: function (url) {
+        return priceOf(find(url));
+      },
+      pack: pack,
+      priceOf: priceOf,
+      safeTerm: safeTerm,
+      cleanName: cleanName,
+    };
+
+    if (typeof MutationObserver === "undefined") return;
+
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text) n.textContent = text;
+      return n;
+    }
+
+    function addPrice(link) {
+      var item = find(link.getAttribute("href"));
+      var price = priceOf(item);
+      var pic = link.querySelector(".t-search-widget__result_product-img");
+      // Tilda takes the first picture of the page, and for some it is the logo.
+      if (pic && item && item.i) pic.style.backgroundImage = "url('" + item.i.replace(/['\\]/g, "") + "')";
+      var title = link.querySelector(".t-search-widget__result_product-title");
+      if (!price || !title || link.querySelector(".rb-sp-price")) return;
+      title.parentNode.insertBefore(el("div", "rb-sp-price t-name t-name_xs", price), title.nextSibling);
+    }
+
+    function card(item) {
+      var a = el("a", "t-search-widget__result_product-link");
+      a.href = item.u;
+      a.target = "_blank";
+      a.setAttribute(MARK, "1");
+      var pic = el("div", "t-search-widget__thubmnail");
+      var img = el("div", "t-search-widget__result_product-img");
+      pic.appendChild(img);
+      var text = el("div", "t-search-widget__result_product-text");
+      text.appendChild(el("div", "t-search-widget__result_product-title t-name t-name_xs", item.t));
+      a.appendChild(pic);
+      a.appendChild(text);
+      addPrice(a);
+      var box = el("div", "t-search-widget__result t-search-widget__result_product");
+      box.appendChild(a);
+      return box;
+    }
+
+    function fillEmpty(empty) {
+      var box = el("div", "rb-sp-empty");
+      var ask = el("a", "rb-sp-ask t-btn t-btn_sm", "Написати нам");
+      ask.href = DIRECT;
+      ask.target = "_blank";
+      ask.rel = "noopener";
+      box.appendChild(el("div", "rb-sp-help t-text", "Підкажемо, що підійде саме вам"));
+      box.appendChild(ask);
+      empty.parentNode.insertBefore(box, empty.nextSibling);
+      load(function () {
+        if (!box.parentNode) return;
+        box.appendChild(el("div", "rb-sp-head t-name t-name_md", "Часто обирають"));
+        items.slice(0, HITS).forEach(function (item) {
+          box.appendChild(card(item));
+        });
+      });
+    }
+
+    var sent = {};
+    var timer = null;
+
+    function report(root) {
+      clearTimeout(timer);
+      timer = null;
+      var input = root.querySelector(".t-search-widget__input");
+      var term = safeTerm(input && input.value);
+      if (term.length < 3 || sent[term]) return term;
+      var head = root.querySelector(".t-search-widget__query-result");
+      var empty = root.querySelector(".t-search-widget__notfound");
+      if (!head && !empty) return term;
+      sent[term] = 1;
+      window.dataLayer = window.dataLayer || [];
+      window.dataLayer.push({
+        event: "rb_search",
+        search_term: term,
+        search_results: empty ? 0 : parseInt(head.textContent, 10) || 0,
+      });
+      return term;
+    }
+
+    function look(root) {
+      var links = root.querySelectorAll(".t-search-widget__result_product-link:not([" + MARK + "])");
+      var fresh = [];
+      for (var i = 0; i < links.length; i++) {
+        links[i].setAttribute(MARK, "1");
+        fresh.push(links[i]);
+        var title = links[i].querySelector(".t-search-widget__result_product-title");
+        // Only a plain name: a highlighted one has <b> inside.
+        if (title && !title.children.length) title.textContent = cleanName(title.textContent);
+      }
+      if (fresh.length)
+        load(function () {
+          fresh.forEach(addPrice);
+        });
+      var empty = root.querySelector(".t-search-widget__notfound:not([" + MARK + "])");
+      if (empty) {
+        empty.setAttribute(MARK, "1");
+        fillEmpty(empty);
+      }
+      if (fresh.length || empty) {
+        // The search runs on every letter: count the word, not its letters.
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          report(root);
+        }, 1500);
+      }
+    }
+
+    function start() {
+      var roots = document.querySelectorAll(".t985");
+      if (!roots.length) return;
+      var css = el("style");
+      css.textContent =
+        ".rb-sp-price{margin:4px 0 2px;white-space:nowrap}" +
+        ".rb-sp-empty{padding:0 0 32px;text-align:center}" +
+        ".rb-sp-help{margin:0 0 16px}" +
+        ".rb-sp-ask{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 28px;" +
+        "background:#000;color:#fff;border-radius:0;text-decoration:none}" +
+        ".rb-sp-head{margin:36px 0 20px;text-align:left}" +
+        ".rb-sp-empty .t-search-widget__result{text-align:left}";
+      document.head.appendChild(css);
+      Array.prototype.forEach.call(roots, function (root) {
+        new MutationObserver(function () {
+          try {
+            look(root);
+          } catch (e) {}
+        }).observe(root, { childList: true, subtree: true });
+        root.addEventListener(
+          "click",
+          function (event) {
+            try {
+              var a = event.target.closest && event.target.closest(".t-search-widget__popup a");
+              if (!a) return;
+              var term = report(root);
+              window.dataLayer = window.dataLayer || [];
+              window.dataLayer.push({
+                event: "rb_search_click",
+                search_term: term,
+                search_target: a.classList.contains("rb-sp-ask") ? "direct" : pathOf(a.getAttribute("href")),
+              });
+            } catch (e) {}
+          },
+          true
+        );
+      });
+    }
+
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+    else start();
+  } catch (e) {}
+})();
